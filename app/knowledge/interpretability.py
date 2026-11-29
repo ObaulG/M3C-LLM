@@ -120,6 +120,30 @@ def derive_display_state(
     return DisplayState.NOT_ENCOUNTERED
 
 
+def evidence_detail(family: str, specific_type: str, payload: Optional[Dict[str, Any]]) -> str:
+    """Détail lisible d'une preuve, construit à partir de son payload structuré."""
+    payload = payload or {}
+    if family == "evaluative":
+        parts: List[str] = []
+        if payload.get("score") is not None:
+            parts.append(f"note {payload.get('score')}/10")
+        mastery = payload.get("mastery_score")
+        if mastery is not None:
+            try:
+                parts.append(f"maîtrise {round(float(mastery) * 100)}%")
+            except (TypeError, ValueError):
+                pass
+        if payload.get("knowledge_status"):
+            parts.append(f"statut {payload.get('knowledge_status')}")
+        return ", ".join(parts) if parts else specific_type
+    if family == "declarative":
+        declared = payload.get("declared_status")
+        if declared:
+            return f"statut déclaré « {declared} »"
+        return str(payload.get("event", specific_type))
+    return specific_type
+
+
 def _format_date(ts: Any) -> str:
     if isinstance(ts, datetime):
         return ts.strftime("%d/%m/%Y")

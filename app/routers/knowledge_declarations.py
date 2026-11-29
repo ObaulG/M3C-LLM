@@ -10,12 +10,14 @@ Routes :
 - GET  /api/knowledge-declarations/themes/{id}      (lments d'un thme + tats de l'utilisateur)
 - POST /api/knowledge-declarations/declarations     (enregistrer une dclaration)
 """
+import json
 from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Cookie, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 import auth
+from knowledge.interpretability import DISPLAY_STATE_LABELS, derive_display_state
 from database.database import (
     get_db_connection,
     get_knowledge_items_by_theme,
@@ -49,6 +51,7 @@ class KnowledgeDeclarationRequest(BaseModel):
     theme_id: int = Field(..., description="Identifiant du thme dclar", ge=1)
     knowledge_id: int = Field(..., description="Identifiant de l'lment de connaissance dclar", ge=1)
     declared_status: DeclaredStatus = Field(..., description="Niveau de familiarit dclar par le visiteur")
+    comment: Optional[str] = Field(None, description="Commentaire libre du visiteur (contestation / prcision)", max_length=1000)
     anonymous_id: Optional[str] = Field(None, description="Identifiant anonyme persistant (localStorage), ignor si l'utilisateur est connect", max_length=100)
     metadata: Optional[Dict] = Field(None, description="Mtadonnes supplmentaires (page d'origine, etc.)")
 
@@ -58,6 +61,9 @@ class KnowledgeDeclarationResponse(BaseModel):
     knowledge_id: int = Field(..., description="Identifiant de l'lment de connaissance dclar")
     declared_status: DeclaredStatus = Field(..., description="Statut dclar enregistr")
     user_identifier: str = Field(..., description="Identifiant utilis pour l'observation (user_id ou anonyme)")
+    has_conflict: bool = Field(default=False, description="Vrai si la dclaration contredit une observation valuative (tat driv  clarifier )")
+    display_state: Optional[str] = Field(None, description="tat affich driv aprs la dclaration (ex. familiarise, a_clarifier)")
+    display_label: Optional[str] = Field(None, description="Libell franais de l'tat affich")
 
 
 def _resolve_user_identifier(
@@ -268,6 +274,9 @@ async def declare_knowledge(
                 detail=f"L'lment de connaissance {request.knowledge_id} n'est pas associ au thme {request.theme_id}.",
             )
 
+        metadata = dict(request.metadata or {})
+        if request.comment:
+            metadata["comment"] = request.comment
         observation_id = await record_knowledge_declaration(
             conn,
             user_id=obs_user_id,
@@ -277,8 +286,24 @@ async def declare_knowledge(
             knowledge_proposition=item.get("proposition") or "",
             declared_status=request.declared_status,
             anonymous_id=request.anonymous_id if user_id is None else None,
-            metadata=request.metadata,
+            metadata=metadata,
         )
+
+        has_conflict = False
+        display_state = None
+        display_label = None
+        if observation_id is not None:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "SELECT status, has_conflict FROM user_knowledge_states WHERE user_id = %s AND knowledge_id = %s",
+                    (obs_user_id, request.knowledge_id),
+                )
+                state_row = await cur.fetchone()
+            if state_row:
+                has_conflict = bool(state_row[1])
+                display = derive_display_state(state_row[0], has_conflict=has_conflict)
+                display_state = display.value
+                display_label = DISPLAY_STATE_LABELS[display.value]
 
     if observation_id is None:
         raise HTTPException(
@@ -291,4 +316,67 @@ async def declare_knowledge(
         knowledge_id=request.knowledge_id,
         declared_status=request.declared_status,
         user_identifier=obs_user_id,
+        has_conflict=has_conflict,
+        display_state=display_state,
+        display_label=display_label,
     )
+
+
+@router.get(
+    "/declarations",
+    summary="Liste les dclarations de connaissance du visiteur (contestabilit)",
+)
+async def list_my_declarations(
+    m3c_api_key: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = None,
+    anonymous_id: Optional[str] = Query(None, max_length=100),
+    limit: int = Query(100, ge=1, le=500),
+):
+    """
+    Dclarations du visiteur connect (ou de l'anonymous_id fourni) : chaque
+    dclaration est une observation traable, consultable et corrigeable.
+    """
+    user_id, obs_user_id = _resolve_user_identifier(m3c_api_key, authorization, anonymous_id)
+    if obs_user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Aucun identifiant disponible : veuillez vous connecter ou fournir un anonymous_id.",
+        )
+
+    async with await get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT o.id, o.timestamp, o.context, op.payload
+                FROM observations o
+                LEFT JOIN observation_payloads op ON op.observation_id = o.id AND op.payload_type = 'structured'
+                WHERE o.user_id = %s AND o.observation_type = 'declarative'
+                  AND o.specific_type = 'knowledge_declaration'
+                ORDER BY o.timestamp DESC, o.id DESC
+                LIMIT %s
+                """,
+                (obs_user_id, limit),
+            )
+            rows = await cur.fetchall()
+
+    declarations = []
+    for row in rows:
+        try:
+            context = json.loads(row[2]) if row[2] else {}
+        except (TypeError, ValueError):
+            context = {}
+        try:
+            payload = json.loads(row[3]) if row[3] else {}
+        except (TypeError, ValueError):
+            payload = {}
+        declarations.append({
+            "observation_id": row[0],
+            "timestamp": row[1].isoformat() if hasattr(row[1], "isoformat") else row[1],
+            "theme_id": context.get("theme_id") or payload.get("theme_id"),
+            "theme_name": context.get("theme_name") or payload.get("theme_name"),
+            "knowledge_id": context.get("knowledge_id") or payload.get("knowledge_id"),
+            "knowledge_proposition": payload.get("knowledge_proposition"),
+            "declared_status": payload.get("declared_status") or context.get("declared_status"),
+            "comment": context.get("comment"),
+        })
+    return {"declarations": declarations, "count": len(declarations)}

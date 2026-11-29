@@ -310,7 +310,7 @@ async def generate_profile_csv(user_id: str) -> str:
                 theme_name,
                 ki.proposition[:100] + '...' if len(ki.proposition) > 100 else ki.proposition,
                 ki.status.value if hasattr(ki.status, 'value') else ki.status,
-                round(ki.score * 100, 1),
+                (round(ki.score * 100, 1) if ki.score is not None else ''),
                 round(ki.confidence * 100, 1)
             ])
     

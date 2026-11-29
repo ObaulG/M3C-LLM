@@ -6,18 +6,79 @@ Ce router expose les endpoints pour :
 - Récupérer les données du profil en JSON (GET /api/profile/{user_id})
 - Exporter le profil en CSV (GET /api/profile/{user_id}/export/csv)
 """
-from fastapi import APIRouter, Request, HTTPException, status, Depends, Cookie
+from fastapi import APIRouter, Request, HTTPException, Query, status, Depends, Cookie
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from typing import Optional
+from pydantic import BaseModel, Field
 import io
 
 from .page_builder import build_profile_page, build_profile_page_with_auth, generate_profile_csv
-from .services import get_user_profile_data, user_exists, ensure_user_profile, _get_profile_db_connection as get_db_connection
+from .services import (
+    get_user_profile_data,
+    get_knowledge_state_why,
+    is_profile_visible,
+    user_exists,
+    ensure_user_profile,
+    _get_profile_db_connection as get_db_connection,
+)
 from .models import UserProfileResponse
+from database.database import record_profile_visibility_consent
 
 
 # Créer le router avec le préfixe /profile
 router = APIRouter(prefix="/profile", tags=["Profile"])
+
+
+class ConsentRequest(BaseModel):
+    visible: bool = Field(..., description="Consentement du visiteur à la visibilité de son profil")
+
+
+def _resolve_requester(m3c_api_key: Optional[str], authorization: Optional[str]) -> Optional[str]:
+    import auth as auth_module
+    uid = auth_module.user_id_from_token(m3c_api_key)
+    if uid is None:
+        uid = auth_module.user_id_from_authorization(authorization)
+    return str(uid) if uid is not None else None
+
+
+async def _is_admin(requester_id: str) -> bool:
+    try:
+        import auth as auth_module
+        user = await auth_module.get_user_by_id(int(requester_id))
+    except (TypeError, ValueError):
+        return False
+    return bool(user) and user.get("role") in ("admin", "global_admin")
+
+
+async def _check_profile_access(user_id: str, requester_id: Optional[str], conn) -> None:
+    """Le propriétaire et les admins voient toujours le profil ; sinon respecter le consentement."""
+    if requester_id is not None and requester_id == user_id:
+        return
+    if requester_id is not None and await _is_admin(requester_id):
+        return
+    if not await is_profile_visible(user_id, conn):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Ce profil n'est pas visible (consentement retiré par le visiteur).",
+        )
+
+
+async def _profile_access_guard(request: Request) -> None:
+    """Appliqué à toutes les routes /profile/api/{user_id}/* : 403 si profil non visible."""
+    user_id = request.path_params.get("user_id")
+    if user_id is None:
+        return
+    requester_id = _resolve_requester(
+        request.cookies.get("m3c_api_key"),
+        request.headers.get("authorization"),
+    )
+    async with await get_db_connection() as conn:
+        if not await user_exists(user_id, conn):
+            return
+        await _check_profile_access(user_id, requester_id, conn)
+
+
+router.dependencies.append(Depends(_profile_access_guard))
 
 
 # ============================================================================
@@ -53,6 +114,7 @@ async def get_profile_page(request: Request):
 async def get_current_user_profile(
     m3c_api_key: Optional[str] = Cookie(default=None),
     authorization: Optional[str] = None,
+    view: str = Query("visitor", pattern="^(visitor|researcher)$"),
 ):
     """
     Récupère les données du profil de l'utilisateur actuellement authentifié.
@@ -77,7 +139,7 @@ async def get_current_user_profile(
     
     async with await get_db_connection() as conn:
         await ensure_user_profile(user_id, conn)
-        profile_data = await get_user_profile_data(user_id, conn)
+        profile_data = await get_user_profile_data(user_id, conn, view=view)
     
     return profile_data
 
@@ -87,18 +149,22 @@ async def get_current_user_profile(
     summary="Récupère les données du profil",
     description="Retourne toutes les données du profil utilisateur au format JSON.",
 )
-async def get_profile_data(user_id: str):
+async def get_profile_data(
+    user_id: str,
+    view: str = Query("visitor", pattern="^(visitor|researcher)$"),
+):
     """
     Récupère toutes les données du profil pour un utilisateur spécifique.
-    
+
     Args:
         user_id: Identifiant de l'utilisateur
-        
+        view: visitor (états affichés + preuves, sans score) ou researcher (données brutes)
+
     Returns:
         UserProfileResponse: Toutes les données du profil
-        
+
     Raises:
-        HTTPException: Si l'utilisateur n'existe pas
+        HTTPException: Si l'utilisateur n'existe pas ou si le profil n'est pas visible
     """
     async with await get_db_connection() as conn:
         exists = await user_exists(user_id, conn)
@@ -107,9 +173,9 @@ async def get_profile_data(user_id: str):
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Utilisateur {user_id} introuvable"
             )
-        
-        profile_data = await get_user_profile_data(user_id, conn)
-    
+
+        profile_data = await get_user_profile_data(user_id, conn, view=view)
+
     return profile_data
 
 
@@ -338,6 +404,64 @@ async def export_profile_csv(user_id: str):
             "Content-Disposition": f"attachment; filename=profile_{user_id}_{timestamp}.csv"
         }
     )
+
+
+# ============================================================================
+# Auditabilité : pourquoi cet état ? (fonction de lisibilité I : M_u(t) -> R)
+# ============================================================================
+
+@router.get(
+    "/api/{user_id}/knowledge/{knowledge_id}/why",
+    summary="Reconstitue l'état d'une connaissance depuis ses preuves",
+    description="Retourne l'état stocké, l'état affiché dérivé, la preuve affichée, "
+                "la liste des observations qui fondent l'état et l'historique des changements.",
+)
+async def get_knowledge_why(user_id: str, knowledge_id: int):
+    async with await get_db_connection() as conn:
+        exists = await user_exists(user_id, conn)
+        if not exists:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Utilisateur {user_id} introuvable"
+            )
+        why = await get_knowledge_state_why(user_id, knowledge_id, conn)
+    if why is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Aucun état de connaissance pour knowledge_id={knowledge_id}"
+        )
+    return why
+
+
+# ============================================================================
+# Consentement à la visibilité du profil (garde-fou éthique)
+# ============================================================================
+
+@router.post(
+    "/api/me/consent",
+    summary="Consentement du visiteur à la visibilité de son profil",
+    description="Enregistre le consentement comme observation déclarative traçable "
+                "et met à jour user_profiles.profile_visible.",
+)
+async def set_profile_consent(
+    request: ConsentRequest,
+    m3c_api_key: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = None,
+):
+    user_id = _resolve_requester(m3c_api_key, authorization)
+    if user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Non autorisé - Veuillez vous connecter"
+        )
+    async with await get_db_connection() as conn:
+        await ensure_user_profile(user_id, conn)
+        observation_id = await record_profile_visibility_consent(conn, user_id, request.visible)
+    return {
+        "user_id": user_id,
+        "profile_visible": request.visible,
+        "observation_id": observation_id,
+    }
 
 
 

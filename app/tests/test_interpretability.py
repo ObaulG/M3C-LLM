@@ -14,6 +14,7 @@ from knowledge.interpretability import (
     declared_status_to_score,
     derive_display_state,
     detect_conflict,
+    evidence_detail,
     get_rules,
 )
 
@@ -139,6 +140,31 @@ class TestBuildExplanation(unittest.TestCase):
         self.assertIn("À clarifier", text)
         self.assertIn("divergent", text)
         self.assertIn("déclaration du visiteur du 20/10/2025", text)
+
+
+class TestEvidenceDetail(unittest.TestCase):
+    def test_evaluative(self):
+        detail = evidence_detail(
+            "evaluative", "knowledge_item_evaluation",
+            {"score": 8, "mastery_score": 0.8, "knowledge_status": "demonstrated"},
+        )
+        self.assertIn("note 8/10", detail)
+        self.assertIn("maîtrise 80%", detail)
+        self.assertIn("demonstrated", detail)
+
+    def test_declarative(self):
+        self.assertEqual(
+            evidence_detail("declarative", "knowledge_declaration", {"declared_status": "developing"}),
+            "statut déclaré « developing »",
+        )
+        self.assertEqual(
+            evidence_detail("declarative", "language", {"event": "language"}),
+            "language",
+        )
+
+    def test_behavioral_and_empty(self):
+        self.assertEqual(evidence_detail("behavioral", "resource_view", None), "resource_view")
+        self.assertEqual(evidence_detail("evaluative", "x", {}), "x")
 
 
 class TestRules(unittest.TestCase):

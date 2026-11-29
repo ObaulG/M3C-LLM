@@ -22,3 +22,9 @@ ALTER TABLE user_knowledge_states
     ADD COLUMN IF NOT EXISTS has_conflict BOOLEAN NOT NULL DEFAULT FALSE AFTER uncertainty;
 
 CREATE INDEX IF NOT EXISTS idx_uks_conflict ON user_knowledge_states (user_id, has_conflict);
+
+-- Consentement à la visibilité du profil (garde-fou éthique : l'ouverture du
+-- profil est un traitement de données à finalité explicite, consenti et
+-- révocable par le visiteur via POST /profile/api/me/consent).
+ALTER TABLE user_profiles
+    ADD COLUMN IF NOT EXISTS profile_visible BOOLEAN NOT NULL DEFAULT TRUE AFTER is_active;

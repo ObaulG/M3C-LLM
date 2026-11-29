@@ -859,10 +859,15 @@
                 html += '<div class="theme-group"><h3>' + esc(themeName) + '</h3>';
                 (group.knowledge_items || []).forEach(function (ki) {
                     var statusKey = ki.status;
+                    var badgeLabel = ki.display_label || (STATUS_LABELS[statusKey] || statusKey);
+                    var badgeClass = ki.display_state ? ('display-' + esc(ki.display_state)) : ('status-' + esc(statusKey));
                     html += '<div class="knowledge-item-card">' +
                         '<div class="ki-proposition">' + esc(ki.proposition) + '</div>' +
-                        '<span class="status-badge status-' + esc(statusKey) + '">' + esc(STATUS_LABELS[statusKey] || statusKey) + '</span>' +
-                        '<div class="ki-meta"><span>Confiance : ' + formatScore(ki.confidence) + '</span></div>' +
+                        '<span class="status-badge ' + badgeClass + '">' + esc(badgeLabel) + '</span>' +
+                        (ki.explanation ? '<div class="ki-explanation" style="color:#555;font-size:12px;margin-top:4px;">' + esc(ki.explanation) + '</div>' : '') +
+                        '<div class="ki-meta"><span>Confiance : ' + formatScore(ki.confidence) + '</span>' +
+                        (ki.uncertainty !== null && ki.uncertainty !== undefined ? ' <span>Incertitude : ' + formatScore(ki.uncertainty) + '</span>' : '') +
+                        ' <a class="btn-contest" style="margin-left:8px;font-size:12px;" href="/static/knowledge_declaration.html">Contester</a></div>' +
                         '</div>';
                 });
                 html += '</div>';

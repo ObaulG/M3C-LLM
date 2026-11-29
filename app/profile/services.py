@@ -9,6 +9,14 @@ from typing import Optional, List, Dict, Any, Tuple
 from datetime import datetime
 import aiomysql
 
+from knowledge.interpretability import (
+    DISPLAY_STATE_LABELS,
+    build_explanation,
+    compute_status,
+    derive_display_state,
+    evidence_detail,
+)
+
 from .models import (
     UserProfile,
     ProfileStats,
@@ -60,6 +68,7 @@ async def get_user_profile(user_id: str, conn) -> Optional[UserProfile]:
             detail_level,
             accessibility_needs,
             is_active,
+            profile_visible,
             last_activity_at,
             created_at
         FROM user_profiles 
@@ -80,6 +89,7 @@ async def get_user_profile(user_id: str, conn) -> Optional[UserProfile]:
         detail_level=result["detail_level"],
         accessibility_needs=json.loads(result["accessibility_needs"]) if result["accessibility_needs"] else [],
         is_active=bool(result["is_active"]),
+        profile_visible=bool(result["profile_visible"]) if result["profile_visible"] is not None else True,
         last_activity_at=result["last_activity_at"],
         created_at=result["created_at"],
     )
@@ -300,7 +310,7 @@ async def get_theme_stats(user_id: str, conn, limit: int = 50) -> List[ThemeStat
 # Fonctions pour récupérer les éléments de connaissance par thème
 # ============================================================================
 
-async def get_knowledge_by_theme(user_id: str, conn, limit_per_theme: int = 20) -> Dict[str, ThemeKnowledgeGroup]:
+async def get_knowledge_by_theme(user_id: str, conn, limit_per_theme: int = 20, view: str = "visitor") -> Dict[str, ThemeKnowledgeGroup]:
     """
     Récupère les éléments de connaissance groupés par thème pour un utilisateur.
     
@@ -321,6 +331,8 @@ async def get_knowledge_by_theme(user_id: str, conn, limit_per_theme: int = 20) 
             uks.status,
             uks.score,
             uks.confidence,
+            uks.uncertainty,
+            uks.has_conflict,
             uks.last_interaction_at,
             uks.created_at,
             t.id AS theme_id,
@@ -363,6 +375,10 @@ async def get_knowledge_by_theme(user_id: str, conn, limit_per_theme: int = 20) 
         await cursor.execute(query, (user_id,))
         results = await cursor.fetchall()
     
+    # Preuves (model_evidences) groupées par connaissance, pour l'état affiché + sa preuve
+    evidences_by_knowledge = await get_evidences_by_knowledge(user_id, conn)
+    now = datetime.now()
+    
     # Grouper par thème
     knowledge_by_theme: Dict[str, ThemeKnowledgeGroup] = {}
     
@@ -392,14 +408,42 @@ async def get_knowledge_by_theme(user_id: str, conn, limit_per_theme: int = 20) 
                     confidence=s.get("confidence", 1.0),
                 ))
         
+        status_value = row["status"] or "unknown"
+        has_conflict = bool(row.get("has_conflict"))
+        uncertainty = row.get("uncertainty")
+        evidences = evidences_by_knowledge.get(int(row["knowledge_id"]), [])
+        n_concordant = sum(
+            1
+            for e in evidences
+            if e["family"] == "evaluative"
+            and e.get("mastery_score") is not None
+            and compute_status(float(e["mastery_score"])) == "demonstrated"
+        )
+        last_interaction_at = row["last_interaction_at"]
+        days_since = (now - last_interaction_at).days if last_interaction_at else None
+        display = derive_display_state(
+            status_value,
+            has_conflict=has_conflict,
+            n_concordant_evaluations=n_concordant,
+            days_since_last_interaction=days_since,
+        )
         knowledge_item = KnowledgeItem(
             knowledge_id=row["knowledge_id"],
             proposition=row["proposition"],
             summary=row["summary"],
-            status=KnowledgeStatus(row["status"]) if row["status"] else KnowledgeStatus.UNKNOWN,
-            score=round(row["score"] or 0.0, 2),
+            status=KnowledgeStatus(status_value),
+            score=round(row["score"], 2) if (view == "researcher" and row["score"] is not None) else None,
             confidence=round(row["confidence"] or 0.5, 2),
-            last_interaction_at=row["last_interaction_at"],
+            display_state=display.value,
+            display_label=DISPLAY_STATE_LABELS[display.value],
+            explanation=(
+                build_explanation(display, row["summary"] or (row["proposition"] or "")[:80], evidences)
+                if view == "visitor"
+                else None
+            ),
+            uncertainty=round(float(uncertainty), 2) if uncertainty is not None else None,
+            has_conflict=has_conflict,
+            last_interaction_at=last_interaction_at,
             created_at=row["created_at"],
             entities=entities,
             sources=sources,
@@ -465,7 +509,7 @@ async def get_observation_type_stats(user_id: str, conn) -> List[ObservationType
     return type_stats
 
 
-async def get_recent_observations(user_id: str, conn, limit: int = 50) -> List[ObservationRecord]:
+async def get_recent_observations(user_id: str, conn, limit: int = 50, include_payloads: bool = False) -> List[ObservationRecord]:
     """
     Récupère les observations les plus récentes d'un utilisateur.
     
@@ -549,6 +593,21 @@ async def get_recent_observations(user_id: str, conn, limit: int = 50) -> List[O
             label_rows = await cursor.fetchall()
             labels_by_type[target_type] = {r["id"]: r[label_col] for r in label_rows}
     
+    payload_previews: Dict[int, str] = {}
+    if include_payloads and results:
+        ids = [row["observation_id"] for row in results]
+        placeholders = ", ".join(["%s"] * len(ids))
+        async with conn.cursor(aiomysql.DictCursor) as cursor:
+            await cursor.execute(
+                f"SELECT observation_id, payload_type, payload FROM observation_payloads WHERE observation_id IN ({placeholders})",
+                tuple(ids),
+            )
+            for prow in await cursor.fetchall():
+                try:
+                    payload_previews[prow["observation_id"]] = json.dumps(prow["payload"])[:300]
+                except (TypeError, ValueError):
+                    payload_previews[prow["observation_id"]] = str(prow["payload"])[:300]
+
     observations = []
     for row, targets in zip(results, parsed_targets):
         target_infos = []
@@ -585,17 +644,223 @@ async def get_recent_observations(user_id: str, conn, limit: int = 50) -> List[O
             context=context,
             context_display=context_display,
             targets=target_infos,
-            payload_preview=None,
+            payload_preview=payload_previews.get(row["observation_id"]),
         ))
     
     return observations
 
 
 # ============================================================================
+# Preuves et auditabilité (fonction de lisibilité I : M_u(t) -> R)
+# ============================================================================
+
+async def get_evidences_by_knowledge(user_id: str, conn) -> Dict[int, List[Dict[str, Any]]]:
+    """
+    Preuves du modèle (model_evidences) groupées par connaissance, ordonnées dans le temps.
+
+    Chaque preuve : {observation_id, family, specific_type, timestamp, confidence,
+    detail, mastery_score, contribution_note}.
+    """
+    query = """
+        SELECT me.reference_id AS knowledge_id,
+               o.id AS observation_id,
+               o.observation_type AS family,
+               o.specific_type,
+               o.timestamp,
+               o.confidence,
+               me.contribution_note,
+               op.payload
+        FROM model_evidences me
+        JOIN observations o ON o.id = me.observation_id
+        LEFT JOIN observation_payloads op ON op.observation_id = o.id AND op.payload_type = 'structured'
+        WHERE me.user_id = %s AND me.evidence_type = 'knowledge_state'
+        ORDER BY o.timestamp, o.id
+    """
+    async with conn.cursor(aiomysql.DictCursor) as cursor:
+        await cursor.execute(query, (user_id,))
+        rows = await cursor.fetchall()
+
+    result: Dict[int, List[Dict[str, Any]]] = {}
+    for row in rows:
+        payload = None
+        if row.get("payload"):
+            try:
+                payload = json.loads(row["payload"])
+            except (TypeError, ValueError):
+                payload = None
+        result.setdefault(int(row["knowledge_id"]), []).append({
+            "observation_id": row["observation_id"],
+            "family": row["family"],
+            "specific_type": row["specific_type"],
+            "timestamp": row["timestamp"],
+            "confidence": row["confidence"],
+            "detail": evidence_detail(row["family"], row["specific_type"], payload),
+            "mastery_score": payload.get("mastery_score") if payload else None,
+            "contribution_note": row.get("contribution_note"),
+        })
+    return result
+
+
+async def get_knowledge_state_why(user_id: str, knowledge_id: int, conn) -> Optional[Dict[str, Any]]:
+    """
+    Auditabilité : reconstitue l'état d'une connaissance depuis les observations
+    qui la fondent (« pourquoi ce visiteur est-il classé familiarisé avec k ? »).
+    """
+    query = """
+        SELECT uks.status, uks.score, uks.confidence, uks.uncertainty, uks.has_conflict,
+               uks.last_interaction_at, uks.updated_at, ki.proposition, ki.summary
+        FROM user_knowledge_states uks
+        JOIN knowledge_items ki ON ki.id = uks.knowledge_id
+        WHERE uks.user_id = %s AND uks.knowledge_id = %s
+    """
+    async with conn.cursor(aiomysql.DictCursor) as cursor:
+        await cursor.execute(query, (user_id, knowledge_id))
+        row = await cursor.fetchone()
+    if not row:
+        return None
+
+    evidences = (await get_evidences_by_knowledge(user_id, conn)).get(knowledge_id, [])
+    n_concordant = sum(
+        1
+        for e in evidences
+        if e["family"] == "evaluative"
+        and e.get("mastery_score") is not None
+        and compute_status(float(e["mastery_score"])) == "demonstrated"
+    )
+    last_interaction_at = row["last_interaction_at"]
+    days_since = (datetime.now() - last_interaction_at).days if last_interaction_at else None
+    display = derive_display_state(
+        row["status"] or "unknown",
+        has_conflict=bool(row["has_conflict"]),
+        n_concordant_evaluations=n_concordant,
+        days_since_last_interaction=days_since,
+    )
+
+    async with conn.cursor(aiomysql.DictCursor) as cursor:
+        await cursor.execute(
+            """
+            SELECT change_type, old_value, new_value, trigger_observation_id, changed_by, created_at
+            FROM user_model_history
+            WHERE user_id = %s AND affected_table = 'user_knowledge_states' AND affected_id = %s
+            ORDER BY created_at DESC, id DESC
+            LIMIT 50
+            """,
+            (user_id, knowledge_id),
+        )
+        history_rows = await cursor.fetchall()
+    history = []
+    for h in history_rows:
+        history.append({
+            "change_type": h["change_type"],
+            "old_value": h["old_value"],
+            "new_value": h["new_value"],
+            "trigger_observation_id": h["trigger_observation_id"],
+            "changed_by": h["changed_by"],
+            "created_at": h["created_at"].isoformat() if h["created_at"] else None,
+        })
+
+    label_source = row["summary"] or (row["proposition"] or "")[:80]
+    return {
+        "user_id": user_id,
+        "knowledge_id": knowledge_id,
+        "proposition": row["proposition"],
+        "summary": row["summary"],
+        "status": row["status"],
+        "score": float(row["score"]) if row["score"] is not None else None,
+        "confidence": float(row["confidence"]) if row["confidence"] is not None else None,
+        "uncertainty": float(row["uncertainty"]) if row["uncertainty"] is not None else None,
+        "has_conflict": bool(row["has_conflict"]),
+        "last_interaction_at": last_interaction_at.isoformat() if last_interaction_at else None,
+        "display_state": display.value,
+        "display_label": DISPLAY_STATE_LABELS[display.value],
+        "explanation": build_explanation(display, label_source, evidences),
+        "evidences": [
+            {
+                **e,
+                "timestamp": e["timestamp"].isoformat() if hasattr(e["timestamp"], "isoformat") else e["timestamp"],
+            }
+            for e in evidences
+        ],
+        "history": history,
+    }
+
+
+async def get_llm_interpretations(user_id: str, conn, limit: int = 50) -> List[Dict[str, Any]]:
+    """Interprétations LLM de l'utilisateur (table llm_interpretations) — vue researcher."""
+    query = """
+        SELECT li.id, li.observation_id, li.model_name, li.model_version, li.model_provider,
+               li.interpretation, li.confidence, li.inference_time_ms, li.created_at
+        FROM llm_interpretations li
+        JOIN observations o ON o.id = li.observation_id
+        WHERE o.user_id = %s
+        ORDER BY li.created_at DESC, li.id DESC
+        LIMIT %s
+    """
+    async with conn.cursor(aiomysql.DictCursor) as cursor:
+        await cursor.execute(query, (user_id, limit))
+        rows = await cursor.fetchall()
+    return [
+        {
+            "id": r["id"],
+            "observation_id": r["observation_id"],
+            "model_name": r["model_name"],
+            "model_version": r["model_version"],
+            "model_provider": r["model_provider"],
+            "interpretation": r["interpretation"],
+            "confidence": float(r["confidence"]) if r["confidence"] is not None else None,
+            "inference_time_ms": r["inference_time_ms"],
+            "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+        }
+        for r in rows
+    ]
+
+
+async def get_model_history(user_id: str, conn, limit: int = 50) -> List[Dict[str, Any]]:
+    """Historique des changements du modèle utilisateur (user_model_history) — vue researcher."""
+    query = """
+        SELECT change_type, affected_table, affected_id, old_value, new_value,
+               trigger_observation_id, changed_by, created_at
+        FROM user_model_history
+        WHERE user_id = %s
+        ORDER BY created_at DESC, id DESC
+        LIMIT %s
+    """
+    async with conn.cursor(aiomysql.DictCursor) as cursor:
+        await cursor.execute(query, (user_id, limit))
+        rows = await cursor.fetchall()
+    return [
+        {
+            "change_type": r["change_type"],
+            "affected_table": r["affected_table"],
+            "affected_id": r["affected_id"],
+            "old_value": r["old_value"],
+            "new_value": r["new_value"],
+            "trigger_observation_id": r["trigger_observation_id"],
+            "changed_by": r["changed_by"],
+            "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+        }
+        for r in rows
+    ]
+
+
+async def is_profile_visible(user_id: str, conn) -> bool:
+    """Consentement du visiteur à la visibilité de son profil (user_profiles.profile_visible)."""
+    async with conn.cursor(aiomysql.DictCursor) as cursor:
+        await cursor.execute(
+            "SELECT profile_visible FROM user_profiles WHERE user_id = %s",
+            (user_id,),
+        )
+        row = await cursor.fetchone()
+    if not row:
+        return True
+    return bool(row["profile_visible"]) if row["profile_visible"] is not None else True
+
+
+# ============================================================================
 # Fonction principale pour récupérer toutes les données du profil
 # ============================================================================
 
-async def get_user_profile_data(user_id: str, conn) -> UserProfileResponse:
+async def get_user_profile_data(user_id: str, conn, view: str = "visitor") -> UserProfileResponse:
     """
     Récupère toutes les données nécessaires pour la page de profil.
     
@@ -621,11 +886,18 @@ async def get_user_profile_data(user_id: str, conn) -> UserProfileResponse:
     theme_stats = await get_theme_stats(user_id, conn)
     
     # Récupérer les éléments de connaissance par thème
-    knowledge_by_theme = await get_knowledge_by_theme(user_id, conn)
+    knowledge_by_theme = await get_knowledge_by_theme(user_id, conn, view=view)
     
     # Récupérer l'état des observations (types et historique récent)
     observation_type_stats = await get_observation_type_stats(user_id, conn)
-    recent_observations = await get_recent_observations(user_id, conn)
+    recent_observations = await get_recent_observations(user_id, conn, include_payloads=(view == "researcher"))
+    
+    # Vue researcher : payloads bruts, interprétations LLM et historique du modèle
+    llm_interpretations: List[Dict[str, Any]] = []
+    model_history: List[Dict[str, Any]] = []
+    if view == "researcher":
+        llm_interpretations = await get_llm_interpretations(user_id, conn)
+        model_history = await get_model_history(user_id, conn)
     
     return UserProfileResponse(
         user_id=user_id,
@@ -636,6 +908,9 @@ async def get_user_profile_data(user_id: str, conn) -> UserProfileResponse:
         knowledge_by_theme=knowledge_by_theme,
         observation_type_stats=observation_type_stats,
         recent_observations=recent_observations,
+        view=view,
+        llm_interpretations=llm_interpretations,
+        model_history=model_history,
     )
 
 
