@@ -148,8 +148,13 @@ class KnowledgeItem(BaseModel):
     proposition: str = Field(..., description="Proposition ou information formulée")
     summary: Optional[str] = Field(default=None, description="Résumé ou titre court")
     status: KnowledgeStatus = Field(default=KnowledgeStatus.UNKNOWN, description="Statut de la connaissance pour l'utilisateur")
-    score: float = Field(default=0.0, description="Score de maîtrise estimée (0-1)")
+    score: Optional[float] = Field(default=None, description="Score de maîtrise estimé (0-1) — vue researcher uniquement, jamais affiché au visiteur")
     confidence: float = Field(default=0.5, description="Confiance dans cette estimation (0-1)")
+    display_state: Optional[str] = Field(default=None, description="État affiché dérivé (échelle ordinale : non_rencontre, expose, expose_a_plusieurs_reprises, familiarise, approprie, a_clarifier)")
+    display_label: Optional[str] = Field(default=None, description="Libellé français de l'état affiché (vocabulaire de familiarité)")
+    explanation: Optional[str] = Field(default=None, description="Preuve affichée avec l'état (fonction de lisibilité I : reconstituée depuis les observations)")
+    uncertainty: Optional[float] = Field(default=None, description="Incertitude du juge LLM (0-1) ; None si juge unique")
+    has_conflict: bool = Field(default=False, description="Vrai si déclaration et évaluation divergent (état dérivé « à clarifier »)")
     last_interaction_at: Optional[datetime] = Field(default=None, description="Dernière interaction avec cette connaissance")
     created_at: Optional[datetime] = Field(default=None, description="Date de première détection")
     entities: List[EntityInfo] = Field(default_factory=list, description="Entités liées à cette connaissance")
@@ -175,6 +180,7 @@ class UserProfile(BaseModel):
     detail_level: Optional[str] = Field(default=None, description="Niveau de détail souhaité")
     accessibility_needs: List[str] = Field(default_factory=list, description="Besoins d'accessibilité")
     is_active: bool = Field(default=True, description="Le profil est-il actif ?")
+    profile_visible: bool = Field(default=True, description="Consentement du visiteur à la visibilité de son profil (modifiable via POST /profile/api/me/consent)")
     last_activity_at: Optional[datetime] = Field(default=None, description="Dernière activité")
     created_at: Optional[datetime] = Field(default=None, description="Date de création")
 
@@ -201,6 +207,15 @@ class UserProfileResponse(BaseModel):
     recent_observations: List[ObservationRecord] = Field(
         default_factory=list,
         description="Observations les plus récentes de l'utilisateur"
+    )
+    view: str = Field(default="visitor", description="Niveau d'abstraction de la réponse : visitor (défaut) ou researcher (payloads bruts, interprétations LLM, historique)")
+    llm_interpretations: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Interprétations LLM (table llm_interpretations) — vue researcher uniquement"
+    )
+    model_history: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Historique des changements du modèle (user_model_history) — vue researcher uniquement"
     )
 
 

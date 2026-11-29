@@ -3341,6 +3341,81 @@ async def get_user_knowledge_states_for_items(
     return result
 
 
+async def record_profile_visibility_consent(
+    conn,
+    user_id: str,
+    visible: bool,
+    metadata: Optional[dict] = None,
+) -> Optional[int]:
+    """
+    Enregistre le consentement du visiteur à la visibilité de son profil
+    (ouverture du profil = traitement de données à finalité explicite).
+
+    Crée une observation déclarative (specific_type='profile_visibility_consent',
+    traçable comme toute observation) et met à jour user_profiles.profile_visible.
+
+    Args:
+        conn: Connexion MySQL.
+        user_id: Identifiant de l'utilisateur.
+        visible: True si le visiteur consent à la visibilité de son profil.
+        metadata: Métadonnées supplémentaires (page d'origine, etc.).
+
+    Returns:
+        ID de l'observation créée, ou None en cas d'erreur.
+    """
+    context: Dict[str, Any] = dict(metadata or {})
+    context.update({
+        "page": "profile",
+        "profile_visible": bool(visible),
+    })
+    payload = {
+        "event": "profile_visibility_consent",
+        "profile_visible": bool(visible),
+        "origin": "visitor_consent",
+    }
+    try:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                INSERT INTO observations
+                    (user_id, observation_type, specific_type, timestamp, context, confidence, is_raw)
+                VALUES (%s, 'declarative', 'profile_visibility_consent', CURRENT_TIMESTAMP, %s, 1.0, TRUE)
+                """,
+                (str(user_id)[:100], json.dumps(context)),
+            )
+            observation_id = cur.lastrowid
+            await cur.execute(
+                """
+                INSERT INTO observation_payloads (observation_id, payload_type, payload, metadata)
+                VALUES (%s, 'structured', %s, %s)
+                """,
+                (observation_id, json.dumps(payload), json.dumps({"origin": "visitor_consent"})),
+            )
+            await cur.execute(
+                "UPDATE user_profiles SET profile_visible = %s WHERE user_id = %s",
+                (bool(visible), str(user_id)),
+            )
+            await cur.execute(
+                """
+                INSERT INTO user_model_history
+                    (user_id, change_type, affected_table, affected_id, old_value, new_value, trigger_observation_id, changed_by)
+                VALUES (%s, 'profile_update', 'user_profiles', NULL, %s, %s, %s, 'visitor_consent')
+                """,
+                (
+                    str(user_id),
+                    json.dumps({"profile_visible": None}),
+                    json.dumps({"profile_visible": bool(visible)}),
+                    observation_id,
+                ),
+            )
+        await conn.commit()
+        return observation_id
+    except Exception as e:
+        print(f"Erreur enregistrement consentement visibilité profil pour user_id={user_id}: {e}")
+        await conn.rollback()
+        return None
+
+
 async def record_knowledge_declaration(
     conn,
     user_id: str,

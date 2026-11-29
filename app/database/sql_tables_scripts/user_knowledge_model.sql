@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     accessibility_needs JSON DEFAULT (JSON_ARRAY()),
     preferences JSON,
     is_active BOOLEAN DEFAULT TRUE,
+    profile_visible BOOLEAN NOT NULL DEFAULT TRUE,
     last_activity_at TIMESTAMP NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
