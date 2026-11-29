@@ -11,7 +11,9 @@
 #      les données soient importées dans la base ${DB_NAME:-m3c_database} ;
 #   3. importe le dump dans cette base ;
 #   4. applique docker/mysql/migrate_missing_tables.sql pour créer les
-#      tables/vues spécifiques à ce projet (idempotent).
+#      tables/vues spécifiques à ce projet (idempotent) ;
+#   5. applique app/database/sql_tables_scripts/migrate_interpretability.sql
+#      (colonnes uncertainty / has_conflict sur user_knowledge_states, idempotent).
 #
 # Prérequis :
 #   - docker compose up -d mysql (le service mysql de docker-compose.yml) ;
@@ -103,6 +105,11 @@ echo "Création des tables/vues spécifiques au projet (migrate_missing_tables.s
 docker exec -i -e MYSQL_PWD="$DB_PASSWORD" "$CONTAINER" \
     mysql --binary-mode -u "$DB_USER" "$DB_NAME" \
     < docker/mysql/migrate_missing_tables.sql
+
+echo "Application des migrations du projet (migrate_interpretability.sql)..."
+docker exec -i -e MYSQL_PWD="$DB_PASSWORD" "$CONTAINER" \
+    mysql --binary-mode -u "$DB_USER" "$DB_NAME" \
+    < app/database/sql_tables_scripts/migrate_interpretability.sql
 
 echo "Import terminé. Tables présentes dans \"$DB_NAME\" :"
 docker exec -e MYSQL_PWD="$DB_PASSWORD" "$CONTAINER" \

@@ -7,6 +7,13 @@ import aiomysql
 import uuid
 from qdrant_client import QdrantClient, models
 
+from knowledge.interpretability import (
+    compute_status,
+    compute_uncertainty,
+    declared_status_to_score,
+    detect_conflict,
+)
+
 # Configuration de la base de données MySQL (via variables d'environnement)
 DB_CONFIG = {
     "host": os.getenv("DB_HOST", "localhost"),
@@ -3085,13 +3092,10 @@ async def record_knowledge_items_evaluation_observations(
                 relevance = float(item.get("relevance", 1.0) or 1.0)
                 # score de maîtrise (0-1) dérivé de la note sur 10
                 mastery_score = (max(0.0, min(10.0, float(score))) / 10.0) if score is not None else 0.0
-                # état de connaissance dérivé du score de maîtrise
-                if mastery_score >= 0.8:
-                    status = "demonstrated"
-                elif mastery_score >= 0.5:
-                    status = "developing"
-                else:
-                    status = "encountered"
+                # état de connaissance dérivé du score de maîtrise (règle documentée, cf. knowledge.interpretability)
+                status = compute_status(mastery_score)
+                # incertitude du juge LLM (dispersion des évaluations individuelles)
+                uncertainty = compute_uncertainty(individual_evaluations)
 
                 await cur.execute(
                     """
@@ -3147,14 +3151,54 @@ async def record_knowledge_items_evaluation_observations(
                     (observation_id, str(knowledge_id), relevance),
                 )
 
+                # Dernière déclaration du visiteur pour cet élément : en cas de
+                # contradiction avec l'évaluation, on ne tranche pas arbitrairement,
+                # on marque l'état (has_conflict) -> état affiché dérivé « à clarifier ».
+                await cur.execute(
+                    """
+                    SELECT op.payload FROM observations o
+                    JOIN observation_targets ot ON ot.observation_id = o.id
+                        AND ot.target_type = 'knowledge' AND ot.target_id = %s
+                    JOIN observation_payloads op ON op.observation_id = o.id
+                        AND op.payload_type = 'structured'
+                    WHERE o.user_id = %s AND o.observation_type = 'declarative'
+                    ORDER BY o.timestamp DESC, o.id DESC
+                    LIMIT 1
+                    """,
+                    (str(knowledge_id), obs_user_id),
+                )
+                decl_row = await cur.fetchone()
+                declared_status = None
+                if decl_row and decl_row[0]:
+                    try:
+                        declared_status = json.loads(decl_row[0]).get("declared_status")
+                    except (TypeError, ValueError):
+                        declared_status = None
+
+                # État avant mise à jour (pour l'historique du modèle)
+                await cur.execute(
+                    """
+                    SELECT status, score, confidence, has_conflict FROM user_knowledge_states
+                    WHERE user_id = %s AND knowledge_id = %s
+                    """,
+                    (obs_user_id, knowledge_id),
+                )
+                old_state = await cur.fetchone()
+                old_has_conflict = bool(old_state[3]) if old_state else False
+                has_conflict = (
+                    detect_conflict(declared_status, mastery_score)
+                    if declared_status
+                    else old_has_conflict
+                )
+
                 # Mise à jour de l'état de connaissance de l'utilisateur
                 # (user_knowledge_states). En cas de mise à jour, on conserve
                 # le meilleur score atteint et le meilleur état associé.
                 await cur.execute(
                     """
                     INSERT INTO user_knowledge_states
-                        (user_id, knowledge_id, status, score, confidence, last_interaction_at)
-                    VALUES (%s, %s, %s, %s, 1.0, CURRENT_TIMESTAMP)
+                        (user_id, knowledge_id, status, score, confidence, uncertainty, has_conflict, last_interaction_at)
+                    VALUES (%s, %s, %s, %s, 1.0, %s, %s, CURRENT_TIMESTAMP)
                     ON DUPLICATE KEY UPDATE
                         score = GREATEST(score, VALUES(score)),
                         status = IF(VALUES(score) > score,
@@ -3163,9 +3207,58 @@ async def record_knowledge_items_evaluation_observations(
                                          status,
                                          VALUES(status))),
                         confidence = 1.0,
+                        uncertainty = COALESCE(VALUES(uncertainty), uncertainty),
+                        has_conflict = VALUES(has_conflict),
                         last_interaction_at = CURRENT_TIMESTAMP
                     """,
-                    (obs_user_id, knowledge_id, status, mastery_score),
+                    (obs_user_id, knowledge_id, status, mastery_score, uncertainty, has_conflict),
+                )
+
+                # Preuve traçable : observation -> état du modèle (auditabilité)
+                await cur.execute(
+                    """
+                    INSERT INTO model_evidences
+                        (user_id, evidence_type, reference_id, observation_id, weight, contribution_note)
+                    VALUES (%s, 'knowledge_state', %s, %s, %s, %s)
+                    """,
+                    (
+                        obs_user_id,
+                        knowledge_id,
+                        observation_id,
+                        relevance,
+                        f"evaluative: note {score}/10 -> score {round(mastery_score, 2)}, statut {status}",
+                    ),
+                )
+
+                # Historique du modèle
+                await cur.execute(
+                    """
+                    INSERT INTO user_model_history
+                        (user_id, change_type, affected_table, affected_id, old_value, new_value, trigger_observation_id, changed_by)
+                    VALUES (%s, 'knowledge_state_changed', 'user_knowledge_states', %s, %s, %s, %s, 'evaluation')
+                    """,
+                    (
+                        obs_user_id,
+                        knowledge_id,
+                        json.dumps(
+                            {
+                                "status": old_state[0],
+                                "score": float(old_state[1]) if old_state[1] is not None else None,
+                                "confidence": float(old_state[2]) if old_state[2] is not None else None,
+                            }
+                        )
+                        if old_state
+                        else None,
+                        json.dumps(
+                            {
+                                "status": status,
+                                "score": round(mastery_score, 2),
+                                "uncertainty": uncertainty,
+                                "has_conflict": has_conflict,
+                            }
+                        ),
+                        observation_id,
+                    ),
                 )
         await conn.commit()
     except Exception as e:
@@ -3283,13 +3376,7 @@ async def record_knowledge_declaration(
     Returns:
         ID de l'observation cre, ou None en cas d'erreur.
     """
-    declared_scores = {
-        "unknown": 0.0,
-        "encountered": 0.3,
-        "developing": 0.6,
-        "demonstrated": 0.9,
-    }
-    declared_score = declared_scores.get(declared_status, 0.0)
+    declared_score = declared_status_to_score(declared_status)
 
     context: Dict[str, Any] = dict(metadata or {})
     context.update({
@@ -3345,18 +3432,95 @@ async def record_knowledge_declaration(
                 (observation_id, str(theme_id), observation_id, str(knowledge_id)),
             )
 
+            # Dernière observation évaluative pour cet élément : en cas de
+            # contradiction avec la déclaration, on ne tranche pas arbitrairement,
+            # on marque l'état (has_conflict) -> état affiché dérivé « à clarifier ».
+            await cur.execute(
+                """
+                SELECT op.payload FROM observations o
+                JOIN observation_targets ot ON ot.observation_id = o.id
+                    AND ot.target_type = 'knowledge' AND ot.target_id = %s
+                JOIN observation_payloads op ON op.observation_id = o.id
+                    AND op.payload_type = 'structured'
+                WHERE o.user_id = %s AND o.observation_type = 'evaluative'
+                ORDER BY o.timestamp DESC, o.id DESC
+                LIMIT 1
+                """,
+                (str(knowledge_id), user_id),
+            )
+            eval_row = await cur.fetchone()
+            evaluative_score = None
+            if eval_row and eval_row[0]:
+                try:
+                    evaluative_score = json.loads(eval_row[0]).get("mastery_score")
+                except (TypeError, ValueError):
+                    evaluative_score = None
+
+            # État avant mise à jour (pour l'historique du modèle)
+            await cur.execute(
+                """
+                SELECT status, score, confidence, has_conflict FROM user_knowledge_states
+                WHERE user_id = %s AND knowledge_id = %s
+                """,
+                (user_id, knowledge_id),
+            )
+            old_state = await cur.fetchone()
+            old_has_conflict = bool(old_state[3]) if old_state else False
+            has_conflict = (
+                detect_conflict(declared_status, evaluative_score)
+                if evaluative_score is not None
+                else old_has_conflict
+            )
+
             await cur.execute(
                 """
                 INSERT INTO user_knowledge_states
-                    (user_id, knowledge_id, status, score, confidence, last_interaction_at)
-                VALUES (%s, %s, %s, %s, 0.6, CURRENT_TIMESTAMP)
+                    (user_id, knowledge_id, status, score, confidence, has_conflict, last_interaction_at)
+                VALUES (%s, %s, %s, %s, 0.6, %s, CURRENT_TIMESTAMP)
                 ON DUPLICATE KEY UPDATE
                     score = VALUES(score),
                     status = VALUES(status),
                     confidence = 0.6,
+                    has_conflict = VALUES(has_conflict),
                     last_interaction_at = CURRENT_TIMESTAMP
                 """,
-                (user_id, knowledge_id, declared_status, declared_score),
+                (user_id, knowledge_id, declared_status, declared_score, has_conflict),
+            )
+
+            # Preuve traçable : observation -> état du modèle (auditabilité)
+            await cur.execute(
+                """
+                INSERT INTO model_evidences
+                    (user_id, evidence_type, reference_id, observation_id, weight, contribution_note)
+                VALUES (%s, 'knowledge_state', %s, %s, 1.0, %s)
+                """,
+                (user_id, knowledge_id, observation_id, f"declarative: statut déclaré {declared_status}"),
+            )
+
+            # Historique du modèle
+            await cur.execute(
+                """
+                INSERT INTO user_model_history
+                    (user_id, change_type, affected_table, affected_id, old_value, new_value, trigger_observation_id, changed_by)
+                VALUES (%s, 'knowledge_state_changed', 'user_knowledge_states', %s, %s, %s, %s, 'visitor_declaration')
+                """,
+                (
+                    user_id,
+                    knowledge_id,
+                    json.dumps(
+                        {
+                            "status": old_state[0],
+                            "score": float(old_state[1]) if old_state[1] is not None else None,
+                            "confidence": float(old_state[2]) if old_state[2] is not None else None,
+                        }
+                    )
+                    if old_state
+                    else None,
+                    json.dumps(
+                        {"status": declared_status, "score": declared_score, "has_conflict": has_conflict}
+                    ),
+                    observation_id,
+                ),
             )
         await conn.commit()
         return observation_id
