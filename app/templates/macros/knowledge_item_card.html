@@ -14,13 +14,24 @@
         <span class="status-badge status-{{ knowledge_item.status.value if hasattr(knowledge_item.status, 'value') else knowledge_item.status }}">
             {{ format_status(knowledge_item.status) }}
         </span>
+        {%- if knowledge_item.display_label %}
+        <span class="status-badge display-{{ knowledge_item.display_state }}">{{ knowledge_item.display_label }}</span>
+        {%- endif %}
         
         {# Confiance #}
         <div class="knowledge-item-scores">
             <span class="score-item">
                 <strong>Confiance:</strong> {{ format_score(knowledge_item.confidence) }}
             </span>
+            {%- if knowledge_item.uncertainty is not none %}
+            <span class="score-item">
+                <strong>Incertitude (juge LLM):</strong> {{ format_score(knowledge_item.uncertainty) }}
+            </span>
+            {%- endif %}
         </div>
+        {%- if knowledge_item.explanation %}
+        <div class="knowledge-item-explanation">{{ knowledge_item.explanation }}</div>
+        {%- endif %}
     </div>
     
     {%- if show_details %}

@@ -92,6 +92,9 @@ from routers.feedback import router as feedback_router
 
 # Import du router d'interprétabilité (règles documentées du modèle utilisateur)
 from knowledge.router import router as interpretability_router
+
+# Import du router d'agrégation institutionnelle de la médiation (vue pseudonymisée)
+from routers.mediation_admin import router as mediation_admin_router
 # Import du router de profil utilisateur
 from profile.router import router as profile_router
 # Import du router de gestion des sessions de questions
@@ -237,6 +240,7 @@ app.include_router(models_router)
 app.include_router(questions_admin_router)
 app.include_router(feedback_router)
 app.include_router(interpretability_router)
+app.include_router(mediation_admin_router)
 # === CONFIGURATION CORS ===
 # TODO: spécifier les domaines autorisés
 app.add_middleware(

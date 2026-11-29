@@ -92,3 +92,33 @@ interaction -> observation -> interprétation -> mise à jour du modèle
 ```
 
 À prévoir côté développement : stockage des connaissances et de leurs sources, journal d'observations immuable, projection recalculable du modèle utilisateur, puis service de sélection/recommandation.
+
+## 6. Interprétabilité constitutive (implémentée)
+
+Le modèle ne contient **aucune variable latente** : l'interprétabilité résulte de sa forme.
+Les règles de dérivation des états sont documentées et centralisées dans
+`app/knowledge/interpretability.py` (servies par `GET /api/interpretability/rules`), selon la
+chaîne ontologie -> sources de preuve -> raisonnement -> représentation (Bodily, Kay et al., LAK 2018).
+
+- **Raisonnement** : `compute_status(score)` (seuils 0.8 / 0.5), `declared_status_to_score`,
+  `compute_uncertainty` (dispersion des juges LLM, stockée dans `user_knowledge_states.uncertainty`).
+- **Preuves** : chaque mise à jour d'état écrit `model_evidences` et `user_model_history`
+  (`trigger_observation_id`) -> auditabilité : `GET /profile/api/{user_id}/knowledge/{knowledge_id}/why`.
+- **Représentation** : état affiché dérivé (`derive_display_state`) sur l'échelle ordinale
+  non_rencontre / expose / expose_a_plusieurs_reprises / familiarise / approprie, plus
+  **a_clarifier** en cas de contradiction déclaration vs évaluation (`detect_conflict`,
+  `has_conflict`) ; la preuve est affichée avec l'état (`build_explanation`, fonction de
+  lisibilité I : M_u(t) -> R).
+- **Trois lectures** : `view=visitor` (profil, vocabulaire de familiarité, score masqué) /
+  `view=researcher` (`/profile/api/me?view=researcher` : payloads bruts, interprétations LLM,
+  historique) / institution : `GET /api/admin/mediation/overview` (agrégats pseudonymisés par
+  thème : thèmes rencontrés/inexplorés, conversion exposition -> familiarité).
+- **Contestabilité** : `POST /api/knowledge-declarations/declarations` (avec commentaire),
+  `GET /api/knowledge-declarations/declarations` ; la réponse indique `has_conflict` et
+  l'état affiché dérivé.
+- **Consentement** : `user_profiles.profile_visible` + `POST /profile/api/me/consent`
+  (observation déclarative traçable) ; les routes `/profile/api/{user_id}/*` renvoient 403
+  si le consentement est retiré (propriétaire et admins exceptés).
+
+Migration des bases existantes : `app/database/sql_tables_scripts/migrate_interpretability.sql`
+(colonnes `uncertainty`, `has_conflict`, `profile_visible`).
