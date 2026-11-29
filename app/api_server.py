@@ -89,6 +89,9 @@ from routers.evaluations import router as evaluations_router
 from routers.models import router as models_router
 from routers.questions_admin import router as questions_admin_router
 from routers.feedback import router as feedback_router
+
+# Import du router d'interprétabilité (règles documentées du modèle utilisateur)
+from knowledge.router import router as interpretability_router
 # Import du router de profil utilisateur
 from profile.router import router as profile_router
 # Import du router de gestion des sessions de questions
@@ -233,6 +236,7 @@ app.include_router(models_router)
 
 app.include_router(questions_admin_router)
 app.include_router(feedback_router)
+app.include_router(interpretability_router)
 # === CONFIGURATION CORS ===
 # TODO: spécifier les domaines autorisés
 app.add_middleware(
