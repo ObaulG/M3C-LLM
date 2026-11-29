@@ -400,6 +400,8 @@ CREATE TABLE IF NOT EXISTS user_knowledge_states (
     status ENUM('unknown', 'encountered', 'developing', 'demonstrated') NOT NULL DEFAULT 'unknown',
     score DECIMAL(3,2) DEFAULT 0.0,
     confidence DECIMAL(3,2) DEFAULT 0.5,
+    uncertainty DECIMAL(3,2) DEFAULT NULL,
+    has_conflict BOOLEAN NOT NULL DEFAULT FALSE,
     last_interaction_at TIMESTAMP NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -409,7 +411,8 @@ CREATE TABLE IF NOT EXISTS user_knowledge_states (
     INDEX idx_uks_user (user_id),
     INDEX idx_uks_knowledge (knowledge_id),
     INDEX idx_uks_status (user_id, status),
-    INDEX idx_uks_score (user_id, score)
+    INDEX idx_uks_score (user_id, score),
+    INDEX idx_uks_conflict (user_id, has_conflict)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Preuves du modèle (lien observations -> état du modèle utilisateur)
@@ -588,6 +591,8 @@ SELECT
                 'status', uks.status,
                 'score', uks.score,
                 'confidence', uks.confidence,
+                'uncertainty', uks.uncertainty,
+                'has_conflict', uks.has_conflict,
                 'last_interaction_at', uks.last_interaction_at,
                 'created_at', uks.created_at,
                 'updated_at', uks.updated_at

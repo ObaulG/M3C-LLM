@@ -301,6 +301,8 @@ SELECT
                 'status', uks.status,
                 'score', uks.score,
                 'confidence', uks.confidence,
+                'uncertainty', uks.uncertainty,
+                'has_conflict', uks.has_conflict,
                 'last_interaction_at', uks.last_interaction_at,
                 'created_at', uks.created_at,
                 'updated_at', uks.updated_at
