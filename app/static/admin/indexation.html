@@ -185,9 +185,18 @@
                             <div class="description">Recouvrement entre les chunks</div>
                         </div>
                     </div>
-                    <div id="existingStrategies" style="margin-top: 10px; font-size: 13px; color: #555;">
-                        <em>Stratégies de découpage existantes :</em>
-                        <ul id="existingStrategiesList" style="margin: 5px 0 0 18px;"></ul>
+                    <div id="existingStrategies" style="margin-top: 15px; border-top: 1px solid #eee; padding-top: 12px;">
+                        <label for="existingStrategySelect" style="font-size: 13px; font-weight: 600; color: #555;">
+                            Réutiliser une stratégie de chunking existante :
+                        </label>
+                        <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px;">
+                            <select id="existingStrategySelect" onchange="onExistingStrategyChange()" style="flex: 1; padding: 8px 10px; border: 1px solid #e0e0e0; border-radius: 6px; font-size: 13px;">
+                                <option value="">— Nouvelle stratégie (avec les valeurs ci-dessus) —</option>
+                            </select>
+                            <button class="btn" type="button" onclick="loadChunkingStrategies()" title="Recharger la liste des stratégies" style="padding: 6px 12px; font-size: 12px;">↻ Actualiser</button>
+                        </div>
+                        <div class="description" style="margin-top: 4px;">Sélectionner une stratégie existante renseigne automatiquement la taille et le recouvrement ci-dessus (et réutilise la stratégie telle quelle côté serveur).</div>
+                        <ul id="existingStrategiesList" style="margin: 8px 0 0 18px; font-size: 12px; color: #666;"></ul>
                     </div>
                 </div>
                 

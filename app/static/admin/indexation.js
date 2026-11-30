@@ -20,30 +20,82 @@ document.addEventListener('DOMContentLoaded', function() {
     if (searchInput) {
         searchInput.addEventListener('input', renderDocsSelection);
     }
+
+    // Les champs de découpage repassent en mode "nouvelle stratégie" si édités à la main
+    const chunkSizeInput = document.getElementById('chunkSize');
+    const chunkOverlapInput = document.getElementById('chunkOverlap');
+    if (chunkSizeInput) chunkSizeInput.addEventListener('input', onChunkParamEdited);
+    if (chunkOverlapInput) chunkOverlapInput.addEventListener('input', onChunkParamEdited);
 });
 
-// Charge les stratégies de chunking existantes pour les afficher
-// (plusieurs stratégies peuvent coexister : les nouveaux jobs en créent
-// d'autres selon chunk_size / chunk_overlap choisis)
+// Charge les stratégies de chunking existantes : alimente le sélecteur
+// (réutilisation d'une stratégie) et la liste affichée (avec nb de chunks).
+// Plusieurs stratégies peuvent coexister : chaque job avec des
+// chunk_size / chunk_overlap inédits en crée une nouvelle.
+let availableChunkingStrategies = [];
+
 async function loadChunkingStrategies() {
     const list = document.getElementById('existingStrategiesList');
-    if (!list) return;
+    const select = document.getElementById('existingStrategySelect');
+    if (!list && !select) return;
     try {
         const response = await fetch(`${API_BASE}/api/chunking-strategies`);
         if (!response.ok) return;
         const data = await response.json();
-        list.innerHTML = '';
-        (data.strategies || []).forEach(s => {
-            const li = document.createElement('li');
-            li.textContent = `${s.label} — ${s.chunks_count ?? 0} chunks`;
-            list.appendChild(li);
-        });
-        if ((data.strategies || []).length === 0) {
-            list.innerHTML = '<li>Aucune stratégie définie pour le moment</li>';
+        availableChunkingStrategies = data.strategies || [];
+
+        if (select) {
+            const current = select.value;
+            select.innerHTML = '';
+            const defaultOption = document.createElement('option');
+            defaultOption.value = '';
+            defaultOption.textContent = '— Nouvelle stratégie (avec les valeurs ci-dessus) —';
+            select.appendChild(defaultOption);
+            availableChunkingStrategies.forEach(s => {
+                const option = document.createElement('option');
+                option.value = s.id;
+                option.textContent = `${s.label} (${s.chunks_count ?? 0} chunks)`;
+                select.appendChild(option);
+            });
+            if (current && availableChunkingStrategies.some(s => String(s.id) === current)) {
+                select.value = current;
+            }
+        }
+
+        if (list) {
+            list.innerHTML = '';
+            availableChunkingStrategies.forEach(s => {
+                const li = document.createElement('li');
+                li.textContent = `${s.label} — ${s.chunks_count ?? 0} chunks`;
+                list.appendChild(li);
+            });
+            if (availableChunkingStrategies.length === 0) {
+                list.innerHTML = '<li>Aucune stratégie définie pour le moment</li>';
+            }
         }
     } catch (error) {
         console.warn('Impossible de charger les stratégies de chunking:', error);
     }
+}
+
+// Quand une stratégie existante est choisie, on renseigne les champs
+// taille / recouvrement avec ses paramètres.
+function onExistingStrategyChange() {
+    const select = document.getElementById('existingStrategySelect');
+    if (!select || !select.value) return;
+    const strategy = availableChunkingStrategies.find(s => String(s.id) === select.value);
+    if (!strategy) return;
+    const chunkSizeInput = document.getElementById('chunkSize');
+    const chunkOverlapInput = document.getElementById('chunkOverlap');
+    if (chunkSizeInput && strategy.chunk_size != null) chunkSizeInput.value = strategy.chunk_size;
+    if (chunkOverlapInput && strategy.overlap != null) chunkOverlapInput.value = strategy.overlap;
+}
+
+// Si l'utilisateur modifie manuellement les valeurs, on repasse en mode
+// "nouvelle stratégie" (le sélecteur est remis à vide).
+function onChunkParamEdited() {
+    const select = document.getElementById('existingStrategySelect');
+    if (select && select.value) select.value = '';
 }
 
 // ============================================================================
@@ -208,10 +260,19 @@ async function startIndexation() {
     try {
         const requestBody = {
             indexation_type: indexType,
-            chunk_size: indexType === 'all-with-text' ? parseInt(document.getElementById('chunkSize').value) : 2700,
-            chunk_overlap: indexType === 'all-with-text' ? parseInt(document.getElementById('chunkOverlap').value) : 400
+            // pour toute indexation de contenu (PDF ou extracted_text), on envoie
+            // les valeurs saisies (ou celles de la stratégie existante choisie)
+            chunk_size: parseInt(document.getElementById('chunkSize').value),
+            chunk_overlap: parseInt(document.getElementById('chunkOverlap').value)
         };
-        
+
+        // Si une stratégie existante est sélectionnée, on la passe telle quelle
+        // (le serveur réutilise ses chunk_size / overlap)
+        const strategySelect = document.getElementById('existingStrategySelect');
+        if (strategySelect && strategySelect.value !== '') {
+            requestBody.chunking_strategy_id = parseInt(strategySelect.value);
+        }
+
         // Ajouter l'embedder si sélectionné
         if (selectedEmbedder) {
             requestBody.embedder_name = selectedEmbedder;
@@ -418,6 +479,8 @@ function subscribeToJobEvents(jobId) {
         }
         loadIndexedDocuments();
         loadIndexationStats();
+        // recharger les stratégies (le nb de chunks de chaque stratégie a pu changer)
+        loadChunkingStrategies();
     });
 }
 

@@ -30,7 +30,9 @@ from database.database import (
     qdrant_client,
     get_db_connection,
     get_chunks_for_document,
-    get_resource_full_metadata
+    get_resource_full_metadata,
+    get_resource_ids_with_extracted_text,
+    get_extracted_text_for_resource
 )
 from qdrant_client import models
 from embedders import get_embedder_instance
@@ -200,7 +202,7 @@ async def process_pdf_from_m3c(resource_id: int, chunk_size: int, overlap: int) 
             })
         
         return result_chunks, None, None
-        
+
     except Exception as e:
         print(e)
         return [], "", f"Erreur traitement PDF: {str(e)}"
@@ -210,6 +212,53 @@ async def process_pdf_from_m3c(resource_id: int, chunk_size: int, overlap: int) 
                 temp_path.unlink()
             except:
                 pass
+
+
+async def process_extracted_text_from_resource(resource_id: int, chunk_size: int, overlap: int) -> Tuple[List[dict], Optional[str], Optional[str]]:
+    """
+    Récupère le extracted_text d'un resource en base, le découpe en chunks et
+    retourne les chunks ainsi que le texte complet.
+    Même contrat que process_pdf_from_m3c.
+    Returns: (chunks, full_text, error)
+    """
+    from langchain_core.documents import Document
+
+    async with await get_db_connection() as conn:
+        full_text = await get_extracted_text_for_resource(conn, resource_id)
+    if not full_text or not full_text.strip():
+        return [], None, f"Aucun extracted_text trouvé pour resource_id {resource_id}"
+
+    try:
+        text_splitter = RecursiveCharacterTextSplitter(
+            chunk_size=chunk_size,
+            chunk_overlap=overlap,
+            separators=["\n\n\n", "\n\n", "\n", " ", ""],
+            length_function=len,
+            keep_separator=False,
+        )
+        chunks = text_splitter.split_documents([Document(page_content=full_text)])
+        print(f"extracted_text decoupé en {len(chunks)} chunks")
+
+        result_chunks = []
+        for i, chunk in enumerate(chunks):
+            content = chunk.page_content
+            result_chunks.append({
+                "content": content,
+                "num_page": 1,
+                "position_in_page": i,
+                "token_count": count_tokens(content),
+                "character_count": len(content),
+                "metadata": {
+                    "page": 1,
+                    "resource_id": resource_id
+                }
+            })
+
+        return result_chunks, full_text, None
+
+    except Exception as e:
+        print(e)
+        return [], "", f"Erreur traitement extracted_text: {str(e)}"
 
 
 # ============================================================================
@@ -985,6 +1034,25 @@ async def process_pdf_indexing_job(job_id: str, chunk_size: int, overlap: int, e
     """
     Traite un job d'indexation de PDFs depuis M3C avec reprise automatique.
     """
+    return await _process_content_indexing_job(job_id, chunk_size, overlap, embedder_name, content_source="pdf")
+
+
+async def process_all_with_text_indexing_job(job_id: str, chunk_size: int, overlap: int, embedder_name: str):
+    """
+    Traite un job d'indexation du contenu extrait (extracted_text) des resources
+    qui en disposent, avec reprise automatique.
+    """
+    return await _process_content_indexing_job(job_id, chunk_size, overlap, embedder_name, content_source="extracted_text")
+
+
+async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: int, embedder_name: str, content_source: str = "pdf"):
+    """
+    Traite un job d'indexation de contenu avec reprise automatique.
+
+    Args:
+        content_source: "pdf" (PDFs téléchargés depuis M3C, source_type "pdf")
+            ou "extracted_text" (texte extrait déjà en base, source_type "extracted_text").
+    """
     from database.database import get_db_connection
     
     job = get_indexing_job(job_id)
@@ -1033,13 +1101,21 @@ async def process_pdf_indexing_job(job_id: str, chunk_size: int, overlap: int, e
         if not chunking_strategy_id:
             raise ValueError("erreur avec mysql : get_or_create_chunking_strategy a retourné None")
 
-    for i, resource_id in enumerate(VALID_TEXT_RESOURCE_ID):
+    if content_source == "extracted_text":
+        async with await get_db_connection() as conn:
+            resource_ids = await get_resource_ids_with_extracted_text(conn)
+        source_type = "extracted_text"
+    else:
+        resource_ids = VALID_TEXT_RESOURCE_ID
+        source_type = "pdf"
+
+    for i, resource_id in enumerate(resource_ids):
         resource_id_str = str(resource_id)
         # Récupérer le document_id correspondant
         async with await get_db_connection() as conn:
             doc_id = await database.get_document_id_from_resource_id(conn, resource_id_str)
 
-        print(f"Document {i+1}/{len(VALID_TEXT_RESOURCE_ID)} - resource_id {resource_id_str} - document_id {doc_id}")
+        print(f"Document {i+1}/{len(resource_ids)} - resource_id {resource_id_str} - document_id {doc_id}")
 
         # Vérifier si déjà complété
         doc_progress = progress.get(resource_id_str, {})
@@ -1063,7 +1139,10 @@ async def process_pdf_indexing_job(job_id: str, chunk_size: int, overlap: int, e
         # Si les chunks n'existent pas, les créer
         if not existing_chunks:
             try:
-                chunks_data, full_text, error = await process_pdf_from_m3c(resource_id, chunk_size, overlap)
+                if content_source == "extracted_text":
+                    chunks_data, full_text, error = await process_extracted_text_from_resource(resource_id, chunk_size, overlap)
+                else:
+                    chunks_data, full_text, error = await process_pdf_from_m3c(resource_id, chunk_size, overlap)
             except OSError as e:
                 print(f"La connexion à la DB MySQL a échoué - {e}")
                 errors.append(f"La connexion à la DB MySQL a échoué - {e}")
@@ -1098,7 +1177,7 @@ async def process_pdf_indexing_job(job_id: str, chunk_size: int, overlap: int, e
             conn = await get_db_connection()
             try:
                 doc_id = await insert_text_document(
-                    conn, "pdf", str(resource_id),
+                    conn, source_type, str(resource_id),
                     "".join([chunk["content"] for chunk in chunks_data])
                 )
                 if not doc_id:
@@ -1255,7 +1334,7 @@ async def process_pdf_indexing_job(job_id: str, chunk_size: int, overlap: int, e
                 processed_items=processed_count
             )
 
-    total_resources = len(VALID_TEXT_RESOURCE_ID)
+    total_resources = len(resource_ids)
     status = "completed" if processed_count == total_resources and not all_missing_embeddings else "failed"
     error_msg = "; ".join(errors) if errors else None
 

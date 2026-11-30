@@ -28,6 +28,12 @@ class IndexDocumentsRequest(BaseModel):
         ge=0,
         le=5000
     )
+    chunking_strategy_id: Optional[int] = Field(
+        None,
+        description="ID d'une stratégie de chunking existante (text_chunking_strategies.id) à réutiliser "
+                    "telle quelle : ses chunk_size/overlap remplacent ceux de la requête. "
+                    "Si None, la stratégie est retrouvée/créée à partir de chunk_size/chunk_overlap."
+    )
     force_restart: bool = Field(
         False,
         description="Forcer le redémarrage même si un job existe (utilisé pour 'pdf-from-m3c')"
@@ -74,6 +80,11 @@ class IndexJobRequest(BaseModel):
         description="Recouvrement entre chunks en caractères",
         ge=0,
         le=5000
+    )
+    chunking_strategy_id: Optional[int] = Field(
+        None,
+        description="ID d'une stratégie de chunking existante (text_chunking_strategies.id) à réutiliser "
+                    "telle quelle : ses chunk_size/overlap remplacent ceux de la requête."
     )
     force_restart: bool = Field(
         False,

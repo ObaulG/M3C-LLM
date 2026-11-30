@@ -14,9 +14,10 @@ import json
 import database
 from app.embedders import get_embedder_instance
 
-from database.database import VALID_TEXT_RESOURCE_ID
+from database.database import VALID_TEXT_RESOURCE_ID, get_chunking_strategy, get_documents_with_extracted_text_count, get_db_connection
 from .services import (
     process_pdf_indexing_job,
+    process_all_with_text_indexing_job,
     process_metadata_indexing_job,
     create_indexing_job,
     get_latest_job_by_type,
@@ -78,17 +79,37 @@ async def index_existing_documents(request: IndexDocumentsRequest):
             detail="Le type 'selected-metadata' requiert une liste non vide de resource_ids"
         )
 
+    # Si une stratégie de chunking existante est demandée, on réutilise
+    # directement ses paramètres (chunk_size / overlap)
+    chunk_size = request.chunk_size
+    chunk_overlap = request.chunk_overlap
+    if request.chunking_strategy_id is not None:
+        async with await get_db_connection() as conn:
+            strategy = await get_chunking_strategy(conn, request.chunking_strategy_id)
+        if not strategy:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Stratégie de chunking {request.chunking_strategy_id} introuvable"
+            )
+        chunk_size = strategy["chunk_size"]
+        chunk_overlap = strategy["overlap"]
+
     if not current_job:
         parameters = {
-            "chunk_size": request.chunk_size,
-            "chunk_overlap": request.chunk_overlap,
+            "chunk_size": chunk_size,
+            "chunk_overlap": chunk_overlap,
             "embedder_name": request.embedder_name,
+            "chunking_strategy_id": request.chunking_strategy_id,
         }
         if request.indexation_type == "selected-metadata":
             parameters["resource_ids"] = request.resource_ids
+        total_items = None
+        if request.indexation_type == "all-with-text":
+            total_items = await get_documents_with_extracted_text_count()
         current_job_id = create_indexing_job(
             job_type=request.indexation_type,
-            parameters=parameters
+            parameters=parameters,
+            total_items=total_items
         )
         current_job = get_indexing_job(current_job_id)
     current_job_id = current_job["job_id"]
@@ -102,8 +123,15 @@ async def index_existing_documents(request: IndexDocumentsRequest):
         if request.indexation_type == "pdf-from-m3c":
             asyncio_mod.create_task(process_pdf_indexing_job(
                 current_job_id,
-                request.chunk_size,
-                request.chunk_overlap,
+                chunk_size,
+                chunk_overlap,
+                request.embedder_name,
+            ))
+        elif request.indexation_type == "all-with-text":
+            asyncio_mod.create_task(process_all_with_text_indexing_job(
+                current_job_id,
+                chunk_size,
+                chunk_overlap,
                 request.embedder_name,
             ))
         elif request.indexation_type == "all-items-metadata":
@@ -118,8 +146,6 @@ async def index_existing_documents(request: IndexDocumentsRequest):
                 request.embedder_name,
                 resource_ids=request.resource_ids if request.indexation_type == "selected-metadata" else None,
             ))
-        elif request.indexation_type == "all-with-text":
-            raise NotImplementedError
         else:
             raise NotImplementedError
 

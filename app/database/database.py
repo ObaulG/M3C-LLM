@@ -1973,7 +1973,7 @@ async def get_documents_with_extracted_text_count() -> int:
     """
     Récupère le nombre de documents avec un champ extracted_text.
     Ouvre et ferme sa propre connexion à la base de données.
-    
+
     Returns:
         Nombre de documents avec extracted_text
     """
@@ -1982,6 +1982,40 @@ async def get_documents_with_extracted_text_count() -> int:
         return await count_documents_with_extracted_text(conn)
     finally:
         await conn.close()
+
+
+async def get_resource_ids_with_extracted_text(conn) -> List[int]:
+    """
+    Liste les resource_id de la table `resource` qui ont un extracted_text non vide.
+
+    Returns:
+        Liste de resource_id (int), triée.
+    """
+    async with conn.cursor() as cur:
+        await cur.execute("""
+            SELECT resource_id FROM resource
+            WHERE extracted_text IS NOT NULL AND extracted_text != ''
+            ORDER BY resource_id ASC
+        """)
+        rows = await cur.fetchall()
+        return [row[0] for row in rows]
+
+
+async def get_extracted_text_for_resource(conn, resource_id: int) -> Optional[str]:
+    """
+    Récupère le champ extracted_text d'un resource.
+
+    Returns:
+        Le texte extrait, ou None s'il est absent/vide.
+    """
+    async with conn.cursor() as cur:
+        await cur.execute("""
+            SELECT extracted_text FROM resource WHERE resource_id = %s LIMIT 1
+        """, (resource_id,))
+        row = await cur.fetchone()
+        if row and row[0]:
+            return row[0]
+        return None
 
 
 async def get_pdf_media_items() -> List[Dict[str, Any]]:
