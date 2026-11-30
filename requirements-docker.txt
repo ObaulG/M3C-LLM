@@ -1,6 +1,7 @@
 atomic_agents==2.7.5
 jinja2>=3.1.0
 aiomysql
+bcrypt
 qdrant_client
 faiss_cpu==1.10.0
 fastapi==0.136.0
