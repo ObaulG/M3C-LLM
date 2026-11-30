@@ -25,6 +25,9 @@ until nc -z -v -w30 qdrant 6333; do
 done
 echo "Qdrant est disponible !"
 
+echo "Application des migrations de base (idempotent)..."
+python -m database.apply_interpretability_migration
+
 # Définir la politique d'event loop pour Linux (évite le problème WindowsSelectorEventLoopPolicy)
 export PYTHONASYNCIODEBUG=0
 
