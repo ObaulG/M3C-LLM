@@ -109,6 +109,20 @@
             </div>
         </div>
 
+        <!-- Sélecteur de stratégie de chunking pour le RAG -->
+        <div class="document-selector-container">
+            <label class="setting-label">
+                Stratégie de chunking (RAG)
+                <select id="chunkingStrategy" class="document-select">
+                    <option value="">Toutes les stratégies</option>
+                </select>
+            </label>
+            <label class="setting-checkbox">
+                <input type="checkbox" id="compareChunkingStrategies">
+                <span class="setting-label">Comparer les stratégies de chunking</span>
+            </label>
+        </div>
+
         <div class="model-selector">
             <label for="model-select" class="model-selector-label">Modèle de langage</label>
             <div class="model-select-container">
