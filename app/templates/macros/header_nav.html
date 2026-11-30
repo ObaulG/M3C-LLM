@@ -47,16 +47,29 @@
 {# Barre de navigation unifiée (variantes header-nav / nav-links). #}
 {# page: nom de fichier de la page courante. page_dir: 'root' | 'admin'. #}
 {# show_admin: inclure les liens admin (défaut true). container: 'header-nav' | 'nav-links'. #}
-{% macro nav_bar(page=None, page_dir='root', show_admin=true, container='header-nav') -%}
+{# inline_count: nb de premiers liens affichés directement ; le reste est replié dans le menu burger. #}
+{% macro nav_bar(page=None, page_dir='root', show_admin=true, container='header-nav', inline_count=5) -%}
+{%- set entries = ALL_PAGES if show_admin else ALL_PAGES|rejectattr('group', 'equalto', 'admin')|list -%}
+{%- set inline_entries = entries[:inline_count] -%}
+{%- set menu_entries = entries[inline_count:] -%}
 <div class="nav-bar">
-    <button type="button" class="nav-burger" id="navBurger" aria-label="Ouvrir le menu de navigation" aria-expanded="false" onclick="return toggleNavMenu(event)"><span class="nav-burger-bar"></span><span class="nav-burger-bar"></span><span class="nav-burger-bar"></span></button>
-    <div class="{{ container }}">
-    {%- set entries = ALL_PAGES if show_admin else ALL_PAGES|rejectattr('group', 'equalto', 'admin')|list -%}
-    {%- for entry in entries -%}
+    {%- if inline_entries %}
+    <div class="{{ container }} nav-inline">
+    {%- for entry in inline_entries -%}
     {{ nav_link(_rel_href(entry, page_dir), entry.label, _is_active(entry, page)|trim == 'True') }}
     {%- if not loop.last %}{{ nav_separator() }}{% endif -%}
     {%- endfor -%}
     </div>
+    {%- endif %}
+    {%- if menu_entries %}
+    <button type="button" class="nav-burger" id="navBurger" aria-label="Ouvrir le menu de navigation" aria-expanded="false" onclick="return toggleNavMenu(event)"><span class="nav-burger-bar"></span><span class="nav-burger-bar"></span><span class="nav-burger-bar"></span></button>
+    <div class="{{ container }} nav-menu">
+    {%- for entry in menu_entries -%}
+    {{ nav_link(_rel_href(entry, page_dir), entry.label, _is_active(entry, page)|trim == 'True') }}
+    {%- if not loop.last %}{{ nav_separator() }}{% endif -%}
+    {%- endfor -%}
+    </div>
+    {%- endif %}
 </div>
 {%- endmacro %}
 
