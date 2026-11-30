@@ -44,5 +44,9 @@ torch==2.9.1+cpu
 transformers==5.1.0
 uvicorn==0.44.0
 
+aiohttp
+pymysql
+pyyaml
+umap-learn
 opentsne
 jsonref
