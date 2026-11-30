@@ -16,7 +16,10 @@ AUTH_COOKIE_NAME = "m3c_api_key"
 LOGIN_PAGE_PATH = "/static/auth.html"
 PUBLIC_HTML_PAGES = ("index.html", "auth.html")
 PUBLIC_API_PREFIXES = ("/api/auth/",)
-PUBLIC_API_PATHS = ("/api/health",)
+# /api/chunking-strategies : métadonnées read-only des stratégies de chunking
+# (nom, méthode, tailles, nombre de chunks) — sans contenu de documents —
+# nécessaires au sélecteur de stratégie du chatbot et testables sans session.
+PUBLIC_API_PATHS = ("/api/health", "/api/chunking-strategies")
 PUBLIC_ROOT_PATHS = ("/", "/docs", "/redoc", "/openapi.json", "/favicon.ico")
 
 

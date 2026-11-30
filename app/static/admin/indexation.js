@@ -40,7 +40,10 @@ async function loadChunkingStrategies() {
     if (!list && !select) return;
     try {
         const response = await fetch(`${API_BASE}/api/chunking-strategies`);
-        if (!response.ok) return;
+        if (!response.ok) {
+            renderChunkingStrategiesError(`HTTP ${response.status}`);
+            return;
+        }
         const data = await response.json();
         availableChunkingStrategies = data.strategies || [];
 
@@ -75,6 +78,27 @@ async function loadChunkingStrategies() {
         }
     } catch (error) {
         console.warn('Impossible de charger les stratégies de chunking:', error);
+        renderChunkingStrategiesError(String(error));
+    }
+}
+
+// Affiche un état d'erreur visible (au lieu d'une liste vide silencieuse)
+function renderChunkingStrategiesError(message) {
+    availableChunkingStrategies = [];
+    const list = document.getElementById('existingStrategiesList');
+    const select = document.getElementById('existingStrategySelect');
+    if (select) {
+        select.innerHTML = '';
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = `Stratégies indisponibles (${message})`;
+        select.appendChild(opt);
+    }
+    if (list) {
+        list.innerHTML = '';
+        const li = document.createElement('li');
+        li.textContent = `Impossible de charger les stratégies (${message}).`;
+        list.appendChild(li);
     }
 }
 

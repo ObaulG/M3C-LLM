@@ -20,10 +20,13 @@ async function loadChunkingStrategies() {
 		populateChunkingStrategySelector();
 	} catch (error) {
 		console.error("Erreur lors du chargement des stratégies de chunking:", error);
+		chunkingStrategies = [];
+		// ne pas rester silencieux : afficher l'erreur dans le sélecteur
+		populateChunkingStrategySelector(String(error));
 	}
 }
 
-function populateChunkingStrategySelector() {
+function populateChunkingStrategySelector(errorMsg) {
 	const selector = document.getElementById("chunkingStrategy");
 	if (!selector) return;
 	const currentSelection = selector.value;
@@ -31,7 +34,9 @@ function populateChunkingStrategySelector() {
 
 	const defaultOption = document.createElement("option");
 	defaultOption.value = "";
-	defaultOption.textContent = "Toutes les stratégies";
+	defaultOption.textContent = errorMsg
+		? `Stratégies indisponibles (${errorMsg})`
+		: "Toutes les stratégies";
 	selector.appendChild(defaultOption);
 
 	chunkingStrategies.forEach(s => {
@@ -391,7 +396,7 @@ async function compareChunkingStrategiesQuery(params) {
 
 		const body = { ...params, chunking_strategy_id: null, chunking_strategy_ids: strategyIds };
 		const headers = { 'Content-Type': 'application/json' };
-		const response = await fetch('http://localhost:8000/api/query/rag/compare-strategies', {
+		const response = await fetch('/api/query/rag/compare-strategies', {
 			method: 'POST',
 			headers: headers,
 			body: JSON.stringify(body)
