@@ -111,6 +111,7 @@ class QuestionResponse(BaseModel):
     validated_by: Optional[str] = Field(None, description="Validé par")
     chunk_id: Optional[str] = Field(None, description="ID du chunk associé")
     num_page: Optional[int] = Field(None, description="Numéro de page du chunk")
+    strategy_id: Optional[int] = Field(None, description="ID de la stratégie de chunking du chunk associé (text_chunking_strategies.id)")
     answers: List[Dict] = Field(default_factory=list, description="Liste des réponses")
 
 class QuestionsListResponse(BaseModel):
@@ -209,11 +210,12 @@ async def get_questions_for_document(
     status_filter: Optional[str] = None,
     difficulty_filter: Optional[int] = None,
     nb_limit: Optional[int] = None,
-    include_facts: bool = True
+    include_facts: bool = True,
+    chunking_strategy_id: Optional[int] = None
 ):
     """
     Récupère toutes les questions/réponses pour un document spécifique.
-    
+
     Args:
         document_id: Identifiant du document
         include_answers: Si True, inclut les réponses associées
@@ -221,7 +223,9 @@ async def get_questions_for_document(
         difficulty_filter: Filtre par niveau de difficulté (1-5)
         nb_limit: Limite le nombre de questions retournées
         include_facts: Si True, inclut les faits (affirmations) extraits de chaque réponse
-        
+        chunking_strategy_id: Si fourni, ne retourne que les questions associées à un chunk
+            découpé avec cette stratégie de chunking (permet de comparer les stratégies)
+
     Returns:
         QuestionsListResponse: Liste des questions avec leurs réponses
     """
@@ -232,7 +236,8 @@ async def get_questions_for_document(
                 include_answers=include_answers,
                 status_filter=status_filter,
                 difficulty_filter=difficulty_filter,
-                nb_limit=nb_limit
+                nb_limit=nb_limit,
+                chunking_strategy_id=chunking_strategy_id
             )
 
             if include_facts and include_answers:
@@ -260,6 +265,7 @@ async def get_questions_for_document(
                 validated_by=q["validated_by"],
                 chunk_id=q.get("chunk_id"),
                 num_page=q.get("num_page"),
+                strategy_id=q.get("strategy_id"),
                 answers=q.get("answers", [])
             ))
         

@@ -50,6 +50,7 @@ class SessionStatus(BaseModel):
     questions_ids: List[int]
     questions_text: List[str]
     pages: List[int]
+    metadata: Optional[Dict[str, Any]] = None
 
 import json
 from datetime import datetime
@@ -91,6 +92,7 @@ def session_status_to_dict(session_status: SessionStatus) -> Dict[str, Any]:
         "questions_ids": session_status.questions_ids,
         "questions_text": session_status.questions_text,
         "pages": session_status.pages,
+        "metadata": session_status.metadata,
     }
 
 def export_session_status_to_json(session_status: SessionStatus, file_path: str = None) -> str:

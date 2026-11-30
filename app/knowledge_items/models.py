@@ -99,6 +99,13 @@ class KnowledgeGenerationForDocumentRequest(BaseModel):
         description="Source de la génération : 'chunks' (texte des chunks) ou "
                     "'questions' (questions/réponses disponibles pour chaque chunk)",
     )
+    chunking_strategy_id: Optional[int] = Field(
+        default=None,
+        description="ID de la stratégie de chunking (text_chunking_strategies.id) : seuls les chunks "
+                    "découpés avec cette stratégie sont analysés. Si None, tous les chunks du document "
+                    "sont analysés, quelles que soient leurs stratégies (permet aussi de comparer "
+                    "les stratégies en lançant un job par stratégie).",
+    )
 
 
 class ChunkGenerationStatusModel(BaseModel):

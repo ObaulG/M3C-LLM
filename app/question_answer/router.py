@@ -84,7 +84,8 @@ async def generate_questions(request: QuestionGenerationRequest):
         start_page=request.start_page,
         end_page=request.end_page,
         use_batch=request.use_batch,
-        generate_facts=request.generate_facts
+        generate_facts=request.generate_facts,
+        chunking_strategy_id=request.chunking_strategy_id
     )
     
     job = get_question_generation_job(job_id)
@@ -963,13 +964,18 @@ async def require_authenticated_user(
     "/compare-generation/chunks/{document_id}",
     summary="Chunks d'un document pour la comparaison multi-modèles",
     description="Retourne les chunks d'un document (text_chunks) avec un aperçu de leur contenu, "
-                "pour la sélection multi-chunks/multi-documents de la génération comparative.",
+                "pour la sélection multi-chunks/multi-documents de la génération comparative. "
+                "Le paramètre optionnel strategy_id permet de ne lister que les chunks "
+                "découpés avec une stratégie de chunking donnée (text_chunking_strategies.id).",
 )
-async def get_compare_chunks(document_id: int, user: dict = Depends(require_authenticated_user)):
-    """Liste les chunks d'un document pour la sélection dans la comparaison multi-modèles."""
+async def get_compare_chunks(document_id: int,
+                             strategy_id: Optional[int] = None,
+                             user: dict = Depends(require_authenticated_user)):
+    """Liste les chunks d'un document pour la sélection dans la comparaison multi-modèles,
+    éventuellement filtrés par stratégie de chunking."""
     try:
         async with await get_db_connection() as conn:
-            chunks = await database.get_all_text_chunks(conn, document_id)
+            chunks = await database.get_all_text_chunks(conn, document_id, strategy_id)
     except Exception as e:
         print(f"Erreur dans get_compare_chunks: {e}")
         raise HTTPException(
@@ -979,6 +985,7 @@ async def get_compare_chunks(document_id: int, user: dict = Depends(require_auth
 
     return JSONResponse(content={
         "document_id": document_id,
+        "strategy_id": strategy_id,
         "chunks": [
             {
                 "chunk_id": c["id"],
@@ -987,6 +994,8 @@ async def get_compare_chunks(document_id: int, user: dict = Depends(require_auth
                 "position_in_page": c.get("position_in_page"),
                 "character_count": c.get("character_count"),
                 "token_count": c.get("token_count"),
+                "strategy_id": c.get("strategy_id"),
+                "strategy_name": c.get("strategy_name"),
                 "preview": (c.get("content") or "")[:200],
             }
             for c in chunks

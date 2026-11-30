@@ -16,6 +16,11 @@ from database import ensure_qdrant_collection, get_resource_basic_metadata, get_
 from embedders import get_embedder_instance
 
 try:
+    from chunking_strategies import content_collection_name
+except ImportError:
+    from app.chunking_strategies import content_collection_name
+
+try:
     from app.pricing import compute_cost_eur, usage_from_langchain_message
 except ImportError:
     from pricing import compute_cost_eur, usage_from_langchain_message
@@ -143,6 +148,7 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
                         sources: Optional[List[RAGSource]],
                         k: int = 3,
                         specified_document_id: Optional[int]=None,
+                        chunking_strategy_id: Optional[int]=None,
                         api_key: Optional[str] = None,
                         **kwargs) -> tuple[BaseMessage, List[RAGSource], float, Optional[float], Optional[dict]]:
         """
@@ -151,11 +157,16 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
         Then, it calls the LLM invocation method.
         If specified_document_id exists, then the RAG will operate only on chunks from this
         document.
+        If chunking_strategy_id exists, only chunks produced by this chunking
+        strategy are retrieved (several strategies can coexist in the same
+        Qdrant collection; each point carries its strategy_id in its payload).
         """
         logger.debug("query_rag")
         if not (final_prompt or sources):
             logger.debug("before rag_preprocess")
-            final_prompt, sources = await self.rag_preprocess(prompt, reranking, k, specified_document_id, api_key=api_key)
+            final_prompt, sources = await self.rag_preprocess(prompt, reranking, k, specified_document_id,
+                                                               chunking_strategy_id=chunking_strategy_id,
+                                                               api_key=api_key)
             logger.debug("preprocess done")
         answer, total_time, consumed_energy_Wh, usage_info = await self.query_simple(final_prompt, model, api_key=api_key, **kwargs)
         logger.debug(answer)
@@ -237,7 +248,8 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
     async def _retrieve_top_k_chunks_from_db(self,
                                        prompt_embeddings: List[float],
                                        k: int = 3,
-                                       specified_document_id: Optional[int] = None) -> List[RAGSource]:
+                                       specified_document_id: Optional[int] = None,
+                                       chunking_strategy_id: Optional[int] = None) -> List[RAGSource]:
         """
         Recherche les k chunks les plus pertinents dans la base de données Qdrant,
         en utilisant la similarité cosinus entre les embeddings.
@@ -245,6 +257,9 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
         Args:
             prompt_embeddings (List[float]): Embeddings du prompt.
             k (int): Nombre de chunks à retourner.
+            specified_document_id (int): Filtre optionnel par document.
+            chunking_strategy_id (int): Filtre optionnel par stratégie de chunking
+                (champ "strategy_id" du payload des points Qdrant).
 
         Returns:
             List[RAGSource]: Liste de tuples (chunk, score) triés par pertinence.
@@ -254,12 +269,13 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
         # voir app/indexing/services.py, fonction process_pdf_indexing_job etape 5
         # TODO: est-ce qu'on va utiliser plusieurs collections, ou une seule ?
         # pour l'instant on garde ce modèle de nom
-        collection_name = f"LD-{self.embedder.name}-{self.embedder.dimension}"
+        collection_name = content_collection_name(self.embedder.name, self.embedder.dimension)
         logger.debug(collection_name)
         results = await database.get_top_k_similar_chunks_qdrant(embedding=prompt_embeddings,
                                                                  collection_name=collection_name,
                                                                  k=k,
-                                                                 specified_document_id=specified_document_id)
+                                                                 specified_document_id=specified_document_id,
+                                                                 chunking_strategy_id=chunking_strategy_id)
 
         """
         [
@@ -288,6 +304,7 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
                 "num_page": row["num_page"],
                 "position_in_page": row["position_in_page"],
                 "token_count": row["token_count"],
+                "strategy_id": row.get("strategy_id"),
             }
             if row["metadata"]:
                 metadata.update(row["metadata"])
@@ -374,6 +391,7 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
                              reranking: Optional[str],
                              k: int = 3,
                              specified_document_id: Optional[int] = None,
+                             chunking_strategy_id: Optional[int] = None,
                              api_key: Optional[str] = None) -> tuple[str, List[RAGSource]]:
         """
         Établit les étapes préliminaires du RAG :
@@ -385,6 +403,8 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
             k (int): Nombre de chunks à retourner.
             reranking (str): optional operation to rerank the documents retrieved with another algorithm
             specified_document_id (str): if specified, will compute only the given document
+            chunking_strategy_id (int): if specified, only chunks produced by this
+                chunking strategy are retrieved (allows comparing strategies).
         Returns:
             list: Liste des k chunks les plus pertinents (avec leurs scores et métadonnées).
         """
@@ -396,7 +416,8 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
             # 2. Recherche les 3*k chunks les plus pertinents
             top_k_chunks = await self._retrieve_top_k_chunks_from_db(prompt_embeddings,
                                                                      self.rag_rerank_ndocs_coeff*k,
-                                                                     specified_document_id)
+                                                                     specified_document_id,
+                                                                     chunking_strategy_id=chunking_strategy_id)
             # 3. Reranking pour garder k chunks
             logger.debug("reranking: {}".format(reranking))
             if reranking:
@@ -406,6 +427,95 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
             return augmented_prompt, top_k_chunks[:k]
         except Exception as e:
             raise ValueError(f"Erreur lors du prétraitement RAG : {e}")
+
+    async def rag_preprocess_multi_strategies(self,
+                                              prompt: str,
+                                              chunking_strategy_ids: List[int],
+                                              reranking: Optional[str] = None,
+                                              k: int = 3,
+                                              specified_document_id: Optional[int] = None,
+                                              api_key: Optional[str] = None) -> Dict[int, tuple[str, List[RAGSource]]]:
+        """
+        Exécute le prétraitement RAG (retrieval) indépendamment pour chaque
+        stratégie de chunking demandée, afin de pouvoir les comparer.
+
+        Args:
+            prompt (str): Le texte du prompt.
+            chunking_strategy_ids (List[int]): Stratégies de chunking à comparer.
+            reranking (str): méthode de reranking optionnelle ("bm25", "bm25+").
+            k (int): Nombre de chunks à retourner par stratégie.
+            specified_document_id (int): filtre optionnel par document.
+            api_key (str): clé API optionnelle pour l'embedder.
+
+        Returns:
+            Dict[int, tuple[str, List[RAGSource]]]: pour chaque strategy_id,
+            le (prompt augmenté, sources) obtenu avec cette stratégie.
+        """
+        import asyncio
+        prompt_embeddings = self._get_prompt_embeddings(prompt, api_key=api_key)
+
+        async def _one_strategy(strategy_id: int) -> tuple[int, tuple[str, List[RAGSource]]]:
+            top_k_chunks = await self._retrieve_top_k_chunks_from_db(
+                prompt_embeddings,
+                self.rag_rerank_ndocs_coeff * k,
+                specified_document_id,
+                chunking_strategy_id=strategy_id,
+            )
+            if reranking:
+                self.rerank(top_k_chunks, prompt, k, method=reranking)
+            augmented_prompt = self._build_augmented_prompt(prompt, top_k_chunks[:k])
+            return strategy_id, (augmented_prompt, top_k_chunks[:k])
+
+        results = await asyncio.gather(*[_one_strategy(sid) for sid in chunking_strategy_ids])
+        return dict(results)
+
+    async def query_rag_compare_strategies(self,
+                                           prompt: str,
+                                           model: str,
+                                           chunking_strategy_ids: List[int],
+                                           reranking: Optional[str] = None,
+                                           k: int = 3,
+                                           specified_document_id: Optional[int] = None,
+                                           api_key: Optional[str] = None,
+                                           **kwargs) -> List[dict]:
+        """
+        Compare plusieurs stratégies de chunking sur la même question :
+        pour chaque stratégie, récupère les chunks de cette stratégie uniquement,
+        construit le prompt augmenté, puis génère une réponse avec le modèle.
+
+        Args:
+            prompt (str): La question de l'utilisateur.
+            model (str): Le modèle LLM à utiliser (identique pour toutes les stratégies).
+            chunking_strategy_ids (List[int]): Stratégies de chunking à comparer.
+            reranking (str): méthode de reranking optionnelle.
+            k (int): Nombre de chunks par stratégie.
+            specified_document_id (int): filtre optionnel par document.
+            api_key (str): clé API optionnelle.
+
+        Returns:
+            List[dict]: une entrée par stratégie, avec les clés
+            strategy_id, answer, sources, total_time, consumed_energy_Wh, usage_info.
+        """
+        import asyncio
+        preprocessed = await self.rag_preprocess_multi_strategies(
+            prompt, chunking_strategy_ids, reranking, k, specified_document_id, api_key=api_key
+        )
+
+        async def _one_strategy(strategy_id: int) -> dict:
+            final_prompt, sources = preprocessed[strategy_id]
+            answer, total_time, consumed_energy_Wh, usage_info = await self.query_simple(
+                final_prompt, model, api_key=api_key, **kwargs
+            )
+            return {
+                "strategy_id": strategy_id,
+                "answer": answer,
+                "sources": sources,
+                "total_time": total_time,
+                "consumed_energy_Wh": consumed_energy_Wh,
+                "usage_info": usage_info,
+            }
+
+        return await asyncio.gather(*[_one_strategy(sid) for sid in chunking_strategy_ids])
 
 
     async def _invoke_llm(self, model: str, prompt, api_key: Optional[str] = None) -> tuple[AIMessage, float, float, Optional[dict]]:

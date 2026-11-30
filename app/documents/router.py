@@ -12,6 +12,7 @@ et knowledge_items/router.py (chunks d'un document). Elles sont desormais expose
 sous un prefixe commun /api/documents pour servir les pages HTML de l'interface.
 """
 from datetime import datetime
+from typing import Optional
 
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import JSONResponse
@@ -95,22 +96,27 @@ async def get_document_list(with_question_sessions: bool = False):
     description=(
         "Retourne tous les chunks d'un document avec leur contenu "
         "(id, content, num_page, position_in_page, character_count, token_count, "
-        "document_id) pour permettre la selection d'un chunk precis."
+        "document_id, strategy_id, ...) pour permettre la selection d'un chunk precis. "
+        "Le parametre optionnel strategy_id ne retourne que les chunks decoupes avec "
+        "cette strategie de chunking (text_chunking_strategies.id)."
     ),
 )
-async def get_document_chunks(document_id: int):
-    """Recupere tous les chunks d'un document avec leur contenu."""
+async def get_document_chunks(document_id: int, strategy_id: Optional[int] = None):
+    """Recupere tous les chunks d'un document avec leur contenu,
+    eventuellement filtres par strategie de chunking."""
     async with await get_db_connection() as conn:
-        chunks = await get_all_text_chunks(conn, document_id)
+        chunks = await get_all_text_chunks(conn, document_id, strategy_id)
 
     if not chunks:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Aucun chunk trouve pour le document {document_id}",
+            detail=f"Aucun chunk trouve pour le document {document_id}"
+                   + (f" et la strategie {strategy_id}" if strategy_id is not None else ""),
         )
 
     return JSONResponse(content={
         "document_id": document_id,
+        "strategy_id": strategy_id,
         "chunks": chunks,
         "count": len(chunks),
     })

@@ -14,12 +14,37 @@ document.addEventListener('DOMContentLoaded', function() {
     loadIndexingCount();
     loadIndexedDocuments();
     loadIndexationStats();
+    loadChunkingStrategies();
 
     const searchInput = document.getElementById('docsSearchInput');
     if (searchInput) {
         searchInput.addEventListener('input', renderDocsSelection);
     }
 });
+
+// Charge les stratégies de chunking existantes pour les afficher
+// (plusieurs stratégies peuvent coexister : les nouveaux jobs en créent
+// d'autres selon chunk_size / chunk_overlap choisis)
+async function loadChunkingStrategies() {
+    const list = document.getElementById('existingStrategiesList');
+    if (!list) return;
+    try {
+        const response = await fetch(`${API_BASE}/api/chunking-strategies`);
+        if (!response.ok) return;
+        const data = await response.json();
+        list.innerHTML = '';
+        (data.strategies || []).forEach(s => {
+            const li = document.createElement('li');
+            li.textContent = `${s.label} — ${s.chunks_count ?? 0} chunks`;
+            list.appendChild(li);
+        });
+        if ((data.strategies || []).length === 0) {
+            list.innerHTML = '<li>Aucune stratégie définie pour le moment</li>';
+        }
+    } catch (error) {
+        console.warn('Impossible de charger les stratégies de chunking:', error);
+    }
+}
 
 // ============================================================================
 // GESTION DES EMBEDDERS

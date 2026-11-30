@@ -39,6 +39,8 @@ from database.database import (
     get_questions_by_ids,
     get_question_by_id,
     get_chunks_by_question_ids,
+    get_question_ids_by_chunking_strategy,
+    get_chunking_strategy,
     insert_session,
     record_answer_evaluation_observation,
     record_knowledge_items_evaluation_observations,
@@ -122,7 +124,8 @@ def persist_sessions_on_shutdown(app):
 
 @router.post("/questions/init/{document_id}", response_model=SessionStatus)
 async def init_question_session(document_id: int,
-                                premade_session: bool = True):
+                                premade_session: bool = True,
+                                chunking_strategy_id: Optional[int] = None):
     """
     Initialise une nouvelle session de questions/réponses pour un document donné.
     Retourne l'ID de la session et les questions générées.
@@ -159,19 +162,35 @@ async def init_question_session(document_id: int,
     if not questions_ids:
         raise HTTPException(status_code=404, detail=f"Aucune session ou questions prédéfinies trouvées pour le document {document_id}")
     async with await get_db_connection() as conn:
+        # Si une stratégie de chunking est demandée, ne garder que les questions
+        # associées à au moins un chunk découpé avec cette stratégie
+        if chunking_strategy_id is not None:
+            questions_ids = await get_question_ids_by_chunking_strategy(conn, questions_ids, chunking_strategy_id)
+            if not questions_ids:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Aucune question associée à la stratégie de chunking {chunking_strategy_id} pour le document {document_id}"
+                )
         questions = await get_questions_by_ids(questions_ids, conn)
 
         print(questions)
-    # note: il y a une liste par question, car une question peut avoir plusieurs chunks
-    # TODO: il faudra ajouter avec le document la méthode de chunking utilisée,
-    #       car pour le même document, il peut être découpé de plusieurs maniÃ¨res, donc avoir
-    #       plusieurs chunks pour la même question.
+        # chaque chunk porte sa stratégie (strategy_id / strategy_name) : un même document
+        # peut être découpé selon plusieurs stratégies, donc une question peut avoir
+        # plusieurs chunks de stratégies différentes
         questions_chunks = await get_chunks_by_question_ids(questions_ids, conn)
     questions_texts = [question["content"] for question in questions]
     question_pages = [chunk[0]["num_page"] for chunk in questions_chunks]
 
     question_session_manager.add_questions(session_id, questions_ids, questions_texts, question_pages)
-    return question_session_manager.get_session_status(session_id)
+    session_status = question_session_manager.get_session_status(session_id)
+    if chunking_strategy_id is not None:
+        async with await get_db_connection() as conn:
+            strategy = await get_chunking_strategy(conn, chunking_strategy_id)
+        if session_status.metadata is None:
+            session_status.metadata = {}
+        session_status.metadata["chunking_strategy_id"] = chunking_strategy_id
+        session_status.metadata["chunking_strategy"] = strategy
+    return session_status
 
 
 @router.post("/questions/message", response_model=QuestionSessionResponse)

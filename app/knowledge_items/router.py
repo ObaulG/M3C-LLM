@@ -297,6 +297,7 @@ async def generate_knowledge_items_for_document(request: KnowledgeGenerationForD
         document_id=request.document_id,
         model=request.model,
         source=request.source,
+        chunking_strategy_id=request.chunking_strategy_id,
     )
 
     job = get_knowledge_generation_job(job_id)

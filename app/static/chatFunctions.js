@@ -363,7 +363,9 @@ function createTabHeader(responses) {
     const tabHeader = createDivWithClass('tab-header');
 
     responses.forEach((response, index) => {
-        const tabButton = createTabButton(response.metadata.model, index);
+        // en comparaison de stratégies de chunking, l'onglet porte le label de la stratégie
+        const tabLabel = response.metadata?.chunking_strategy_label || response.metadata.model;
+        const tabButton = createTabButton(tabLabel, index);
         tabHeader.appendChild(tabButton);
     });
 

@@ -192,10 +192,14 @@ async def insert_chunk_embedding_qdrant(
     position_in_page: int = None,
     token_count: int = None, 
     metadata: dict = None,
-    collection_name: str = None
+    collection_name: str = None,
+    strategy_id: int = None
 ):
     """Insère un embedding pour un chunk dans Qdrant.
-    
+
+    Le champ `strategy_id` (optionnel) est stocké dans le payload afin de
+    pouvoir filtrer la récupération par stratégie de chunking.
+
     Returns:
         Le résultat de l'upsert (UpsertResult du client Qdrant)
     """
@@ -209,6 +213,7 @@ async def insert_chunk_embedding_qdrant(
         "document_id": document_id,
         "model_name": model_name,
     }
+    if strategy_id is not None: payload["strategy_id"] = strategy_id
     if content: payload["content"] = content
     if num_page is not None: payload["num_page"] = num_page
     if position_in_page is not None: payload["position_in_page"] = position_in_page
@@ -351,7 +356,9 @@ async def insert_chunk_embeddings_batch_qdrant(embeddings_batch: list):
                 "document_id": item["document_id"],
                 "model_name": model_name,
             }
-            if "content" in item and item["content"]: 
+            if item.get("strategy_id") is not None:
+                payload["strategy_id"] = item["strategy_id"]
+            if "content" in item and item["content"]:
                 payload["content"] = item["content"]
             if "num_page" in item and item["num_page"] is not None: 
                 payload["num_page"] = item["num_page"]
@@ -376,39 +383,51 @@ async def insert_chunk_embeddings_batch_qdrant(embeddings_batch: list):
 
 
 async def get_top_k_similar_chunks_qdrant(
-    embedding: list, 
+    embedding: list,
     collection_name: str,
-    k: int = 3, 
+    k: int = 3,
     specified_document_id: int = None,
+    chunking_strategy_id: int = None,
     with_payload: bool = True,
     with_vectors: bool = False
 ) -> list:
     """
     Récupère les k chunks les plus similaires à un embedding donné.
-    
+
     Args:
         embedding: Embedding de référence sous forme de liste
         collection_name: Nom de la collection Qdrant
         k: Nombre de résultats à retourner
         specified_document_id: Filtre optionnel par document_id
-        
+        chunking_strategy_id: Filtre optionnel par stratégie de chunking
+            (champ "strategy_id" du payload Qdrant). Permet de ne récupérer
+            que les chunks découpés selon une stratégie donnée.
+
     Returns:
         Liste de dicts avec chunk_id, document_id, content, metadata, similarity
     """
     import asyncio
+    try:
+        from chunking_strategies import build_strategy_filter_qdrant
+    except ImportError:
+        from app.chunking_strategies import build_strategy_filter_qdrant
     print("get_top_k_similar_chunks_qdrant")
-    # Filtre optionnel par document
-    query_filter = None
+    # Filtres optionnels (document et/ou stratégie de chunking), combinés en "must"
+    must_conditions = []
     if specified_document_id:
-        query_filter = models.Filter(
-            must=[
-                models.FieldCondition(
-                    key="document_id",
-                    match=models.MatchValue(value=specified_document_id)
-                )
-            ]
+        must_conditions.append(
+            models.FieldCondition(
+                key="document_id",
+                match=models.MatchValue(value=specified_document_id)
+            )
         )
-    
+    strategy_filter = build_strategy_filter_qdrant(
+        [chunking_strategy_id] if chunking_strategy_id is not None else None
+    )
+    if strategy_filter is not None:
+        must_conditions.extend(strategy_filter.must)
+    query_filter = models.Filter(must=must_conditions) if must_conditions else None
+
     # Exécuter la recherche de manière asynchrone
     # (qdrant_client.search est bloquant, donc on l'exécute dans un thread)
     results = await asyncio.to_thread(
@@ -427,6 +446,7 @@ async def get_top_k_similar_chunks_qdrant(
         {
             "chunk_id": point.payload.get("chunk_id"),
             "document_id": point.payload.get("document_id"),
+            "strategy_id": point.payload.get("strategy_id"),
             "content": point.payload.get("content"),
             "num_page": point.payload.get("num_page"),
             "position_in_page": point.payload.get("position_in_page"),
@@ -580,10 +600,118 @@ async def get_or_create_chunking_strategy(
             INSERT INTO text_chunking_strategies (name, description, method, chunk_size, char_size, overlap)
             VALUES (%s, %s, %s, %s, %s, %s)
             """,
-            (name, f"{method}_chunk:{chunk_size}_overlap:{overlap}", method, 
+            (name, f"{method}_chunk:{chunk_size}_overlap:{overlap}", method,
              chunk_size, char_size or chunk_size, overlap)
         )
         return cur.lastrowid
+
+
+async def get_chunking_strategy(conn, strategy_id: int) -> Optional[Dict]:
+    """
+    Récupère une stratégie de chunking par son id.
+
+    Returns:
+        Dict avec id, name, description, method, chunk_size, char_size, overlap,
+        created_at, ou None si elle n'existe pas.
+    """
+    async with conn.cursor() as cur:
+        await cur.execute(
+            """
+            SELECT id, name, description, method, chunk_size, char_size, overlap, created_at
+            FROM text_chunking_strategies
+            WHERE id = %s
+            """,
+            (strategy_id,)
+        )
+        row = await cur.fetchone()
+        if not row:
+            return None
+        return {
+            "id": row[0],
+            "name": row[1],
+            "description": row[2],
+            "method": row[3],
+            "chunk_size": row[4],
+            "char_size": row[5],
+            "overlap": row[6],
+            "created_at": str(row[7]) if row[7] is not None else None,
+        }
+
+
+async def list_chunking_strategies(conn, with_chunk_counts: bool = True) -> List[Dict]:
+    """
+    Liste toutes les stratégies de chunking définies, avec le nombre de
+    chunks associés à chacune (si with_chunk_counts).
+
+    Returns:
+        Liste de dicts (id, name, description, method, chunk_size, char_size,
+        overlap, created_at, chunks_count).
+    """
+    query = """
+        SELECT s.id, s.name, s.description, s.method, s.chunk_size, s.char_size, s.overlap, s.created_at
+    """
+    if with_chunk_counts:
+        query += """,
+            (SELECT COUNT(*) FROM text_chunks tc WHERE tc.strategy_id = s.id) AS chunks_count
+        """
+    query += " FROM text_chunking_strategies s ORDER BY s.id ASC"
+
+    async with conn.cursor() as cur:
+        await cur.execute(query)
+        rows = await cur.fetchall()
+        strategies = []
+        for row in rows:
+            strategy = {
+                "id": row[0],
+                "name": row[1],
+                "description": row[2],
+                "method": row[3],
+                "chunk_size": row[4],
+                "char_size": row[5],
+                "overlap": row[6],
+                "created_at": str(row[7]) if row[7] is not None else None,
+            }
+            if with_chunk_counts:
+                strategy["chunks_count"] = row[8]
+            strategies.append(strategy)
+        return strategies
+
+
+async def get_question_ids_by_chunking_strategy(
+    conn,
+    question_ids: List[int],
+    strategy_id: int,
+) -> List[int]:
+    """
+    Filtre une liste d'ids de questions : ne garde que celles associées à au
+    moins un chunk découpé avec la stratégie donnée (text_chunks.strategy_id).
+
+    Args:
+        conn: Connexion à la base de données.
+        question_ids: Liste des ids de questions à filtrer.
+        strategy_id: Id de la stratégie de chunking visée.
+
+    Returns:
+        La sous-liste des question_ids ayant un chunk de cette stratégie,
+        dans l'ordre de question_ids.
+    """
+    if not question_ids:
+        return []
+    placeholders = ", ".join(["%s"] * len(question_ids))
+    async with conn.cursor() as cur:
+        await cur.execute(
+            f"""
+            SELECT DISTINCT qc.question_id
+            FROM text_question_chunks qc
+            JOIN text_chunks c ON c.id = qc.chunk_id
+            WHERE qc.question_id IN ({placeholders})
+              AND c.strategy_id = %s
+            """,
+            tuple(question_ids) + (strategy_id,)
+        )
+        rows = await cur.fetchall()
+    found = {row[0] for row in rows}
+    return [qid for qid in question_ids if qid in found]
 
 
 # Fonction pour insérer des chunks
@@ -1037,14 +1165,27 @@ async def get_chunk_by_id(chunk_id: int, conn) -> dict:
                  "metadata": row[4]}
 
 
-async def get_all_text_chunks(conn, document_id: Optional[int]) -> List[Dict]:
+async def get_all_text_chunks(
+    conn,
+    document_id: Optional[int],
+    chunking_strategy_id: Optional[int] = None,
+) -> List[Dict]:
+    """
+    Récupère les chunks (text_chunks), éventuellement filtrés par document
+    et/ou par stratégie de chunking. Chaque chunk inclut les informations de
+    sa stratégie (strategy_id, strategy_name, strategy_method, chunk_size, overlap).
+    """
     async with conn.cursor() as cur:
         await cur.execute("""
-        SELECT id, content, num_page, position_in_page, character_count, token_count, document_id
-        FROM text_chunks
-        WHERE %s IS NULL OR document_id = %s
-        ORDER BY `document_id` ASC, `num_page` ASC, `position_in_page` ASC;
-        """, (document_id, document_id))
+        SELECT tc.id, tc.content, tc.num_page, tc.position_in_page, tc.character_count,
+               tc.token_count, tc.document_id, tc.strategy_id,
+               s.name, s.method, s.chunk_size, s.overlap
+        FROM text_chunks tc
+        LEFT JOIN text_chunking_strategies s ON s.id = tc.strategy_id
+        WHERE (%s IS NULL OR tc.document_id = %s)
+          AND (%s IS NULL OR tc.strategy_id = %s)
+        ORDER BY `tc`.`document_id` ASC, `tc`.`num_page` ASC, `tc`.`position_in_page` ASC;
+        """, (document_id, document_id, chunking_strategy_id, chunking_strategy_id))
         rows = await cur.fetchall()
         return [{
             "id": row[0],
@@ -1053,7 +1194,12 @@ async def get_all_text_chunks(conn, document_id: Optional[int]) -> List[Dict]:
             "position_in_page": row[3],
             "character_count": row[4],
             "token_count": row[5],
-            "document_id": row[6]} for row in rows]
+            "document_id": row[6],
+            "strategy_id": row[7],
+            "strategy_name": row[8],
+            "strategy_method": row[9],
+            "strategy_chunk_size": row[10],
+            "strategy_overlap": row[11]} for row in rows]
 
 async def get_chunks_for_document(
     document_id: int,
@@ -1068,7 +1214,7 @@ async def get_chunks_for_document(
     print("get_chunks")
     async with conn.cursor() as cur:
         await cur.execute("""
-            SELECT id, content, num_page, position_in_page, character_count, token_count
+            SELECT id, content, num_page, position_in_page, character_count, token_count, strategy_id
             FROM text_chunks
             WHERE document_id = %s AND strategy_id = %s
         """, (document_id, chunking_strategy_id))
@@ -1080,7 +1226,8 @@ async def get_chunks_for_document(
             "num_page": row[2],
             "position_in_page": row[3],
             "character_count": row[4],
-            "token_count": row[5]} for row in rows]
+            "token_count": row[5],
+            "strategy_id": row[6]} for row in rows]
 
 async def get_chunk_by_id(conn, chunk_id: str) -> Optional[Dict]:
     """
@@ -1095,9 +1242,12 @@ async def get_chunk_by_id(conn, chunk_id: str) -> Optional[Dict]:
     """
     async with conn.cursor() as cur:
         await cur.execute("""
-            SELECT id, content, num_page, position_in_page, document_id, character_count, token_count
-            FROM text_chunks
-            WHERE id = %s
+            SELECT tc.id, tc.content, tc.num_page, tc.position_in_page, tc.document_id,
+                   tc.character_count, tc.token_count, tc.strategy_id,
+                   s.name, s.method, s.chunk_size, s.overlap
+            FROM text_chunks tc
+            LEFT JOIN text_chunking_strategies s ON s.id = tc.strategy_id
+            WHERE tc.id = %s
             LIMIT 1
         """, (chunk_id,))
         row = await cur.fetchone()
@@ -1109,7 +1259,12 @@ async def get_chunk_by_id(conn, chunk_id: str) -> Optional[Dict]:
                 "position_in_page": row[3],
                 "document_id": row[4],
                 "character_count": row[5],
-                "token_count": row[6]
+                "token_count": row[6],
+                "strategy_id": row[7],
+                "strategy_name": row[8],
+                "strategy_method": row[9],
+                "strategy_chunk_size": row[10],
+                "strategy_overlap": row[11]
             }
         return None
 
@@ -1152,9 +1307,11 @@ async def get_chunks_by_question_ids(
 
     placeholders = ", ".join(["%s"] * len(question_ids))
     query = f"""
-        SELECT qc.question_id, qc.chunk_id, c.content, c.num_page, c.position_in_page
+        SELECT qc.question_id, qc.chunk_id, c.content, c.num_page, c.position_in_page,
+               c.strategy_id, s.name
         FROM text_question_chunks qc
         JOIN text_chunks c ON c.id = qc.chunk_id
+        LEFT JOIN text_chunking_strategies s ON s.id = c.strategy_id
         WHERE qc.question_id IN ({placeholders})
     """
 
@@ -1165,7 +1322,7 @@ async def get_chunks_by_question_ids(
     # Regrouper les chunks par question_id
     chunks_by_question = {}
     for row in rows:
-        question_id, chunk_id, content, num_page, position_in_page = row
+        question_id, chunk_id, content, num_page, position_in_page, strategy_id, strategy_name = row
         if question_id not in chunks_by_question:
             chunks_by_question[question_id] = []
         chunks_by_question[question_id].append({
@@ -1173,7 +1330,9 @@ async def get_chunks_by_question_ids(
             "content": content,
             "num_page": num_page,
             "position_in_page": position_in_page,
-            "question_id": question_id
+            "question_id": question_id,
+            "strategy_id": strategy_id,
+            "strategy_name": strategy_name
         })
 
     # Retourner les chunks dans l'ordre des question_ids demandées
@@ -1533,6 +1692,7 @@ async def get_questions_by_document_id(
     difficulty_filter: Optional[int] = None,
     theme_filter: Optional[str] = None,
     nb_limit: Optional[int] = 0,
+    chunking_strategy_id: Optional[int] = None,
 ) -> List[Dict]:
     """
     Récupère les questions associées à un document (via ses chunks).
@@ -1545,6 +1705,8 @@ async def get_questions_by_document_id(
         difficulty_filter (Optional[int]): Filtre les questions par niveau de difficulté.
         theme_filter (Optional[str]): Filtre les questions par thème.
         nb_limit(Optional[int]): limite du nombre de questions retournées
+        chunking_strategy_id (Optional[int]): ne garder que les questions associées à un
+            chunk découpé avec cette stratégie de chunking.
 
     Returns:
         List[Dict]: Liste de dictionnaires représentant les questions et leurs réponses.
@@ -1552,28 +1714,33 @@ async def get_questions_by_document_id(
     questions = []
     cur = await conn.cursor()
 
-    # 1. Récupérer tous les chunk_ids pour ce document
-    await cur.execute("""
-        SELECT id FROM text_chunks WHERE document_id = %s
-    """, (document_id,))
+    # 1. Récupérer tous les chunk_ids pour ce document (éventuellement filtrés par stratégie)
+    if chunking_strategy_id is not None:
+        await cur.execute("""
+            SELECT id FROM text_chunks WHERE document_id = %s AND strategy_id = %s
+        """, (document_id, chunking_strategy_id))
+    else:
+        await cur.execute("""
+            SELECT id FROM text_chunks WHERE document_id = %s
+        """, (document_id,))
     chunk_rows = await cur.fetchall()
-    
+
     if not chunk_rows:
         return []
-    
+
     chunk_ids = [row[0] for row in chunk_rows]
-    
+
     # 2. Récupérer les questions associées à ces chunks
     params = chunk_ids
     placeholders = ",".join(["%s"] * len(chunk_ids))
     query = f"""
-        SELECT DISTINCT q.question_id, q.content, q.status, q.difficulty_level, q.created_by, q.validated_by, qc.chunk_id, tc.num_page
+        SELECT DISTINCT q.question_id, q.content, q.status, q.difficulty_level, q.created_by, q.validated_by, qc.chunk_id, tc.num_page, tc.strategy_id
         FROM text_question_chunks qc
         JOIN text_questions q ON qc.question_id = q.question_id
         JOIN text_chunks tc ON qc.chunk_id = tc.id
         WHERE qc.chunk_id IN ({placeholders})
     """
-    
+
     if status_filter:
         query += " AND q.status = %s"
         params.append(status_filter)
@@ -1595,7 +1762,7 @@ async def get_questions_by_document_id(
 
     # 3. Pour chaque question, récupérer les réponses si nécessaire
     for row in question_rows:
-        question_id, content, status, difficulty_level, created_by, validated_by, chunk_id, num_page = row
+        question_id, content, status, difficulty_level, created_by, validated_by, chunk_id, num_page, strategy_id = row
         question = {
             "question_id": question_id,
             "content": content,
@@ -1605,6 +1772,7 @@ async def get_questions_by_document_id(
             "validated_by": validated_by,
             "chunk_id": chunk_id,
             "num_page": num_page,
+            "strategy_id": strategy_id,
             "answers": []
         }
 
@@ -2592,9 +2760,9 @@ async def get_observation_chunk_options(conn, search: Optional[str] = None, limi
     Liste les chunks (text_chunks) pour le contexte d'une observation.
 
     Returns:
-        Liste de dicts {id, document_id, content, num_page}.
+        Liste de dicts {id, document_id, content, num_page, strategy_id}.
     """
-    query = "SELECT id, document_id, content, num_page FROM text_chunks"
+    query = "SELECT id, document_id, content, num_page, strategy_id FROM text_chunks"
     params: list = []
     if search:
         query += " WHERE content LIKE %s"
@@ -2607,7 +2775,7 @@ async def get_observation_chunk_options(conn, search: Optional[str] = None, limi
         rows = await cur.fetchall()
 
     return [
-        {"id": row[0], "document_id": row[1], "content": (row[2] or "")[:200], "num_page": row[3]}
+        {"id": row[0], "document_id": row[1], "content": (row[2] or "")[:200], "num_page": row[3], "strategy_id": row[4]}
         for row in rows
     ]
 
