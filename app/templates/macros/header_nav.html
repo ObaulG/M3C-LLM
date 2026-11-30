@@ -48,12 +48,15 @@
 {# page: nom de fichier de la page courante. page_dir: 'root' | 'admin'. #}
 {# show_admin: inclure les liens admin (défaut true). container: 'header-nav' | 'nav-links'. #}
 {% macro nav_bar(page=None, page_dir='root', show_admin=true, container='header-nav') -%}
-<div class="{{ container }}">
+<div class="nav-bar">
+    <button type="button" class="nav-burger" id="navBurger" aria-label="Ouvrir le menu de navigation" aria-expanded="false" onclick="return toggleNavMenu(event)"><span class="nav-burger-bar"></span><span class="nav-burger-bar"></span><span class="nav-burger-bar"></span></button>
+    <div class="{{ container }}">
     {%- set entries = ALL_PAGES if show_admin else ALL_PAGES|rejectattr('group', 'equalto', 'admin')|list -%}
     {%- for entry in entries -%}
     {{ nav_link(_rel_href(entry, page_dir), entry.label, _is_active(entry, page)|trim == 'True') }}
     {%- if not loop.last %}{{ nav_separator() }}{% endif -%}
     {%- endfor -%}
+    </div>
 </div>
 {%- endmacro %}
 

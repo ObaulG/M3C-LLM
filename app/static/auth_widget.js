@@ -100,6 +100,50 @@
         });
     };
 
+    // --- Menu burger de la navigation ---
+    // La nav (.nav-bar > .header-nav/.nav-links) est repliée par défaut ;
+    // le bouton #navBurger ouvre/ferme le panneau déroulant (.nav-open).
+    // Fermeture au clic à l'extérieur, sur Échap, ou après un clic sur un lien.
+    function getNavBar() {
+        return document.querySelector('.nav-bar');
+    }
+
+    function setNavMenu(open) {
+        var bar = getNavBar();
+        var btn = document.getElementById('navBurger');
+        if (!bar) return;
+        bar.classList.toggle('nav-open', open);
+        if (btn) {
+            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            btn.setAttribute('aria-label', open ? 'Fermer le menu de navigation' : 'Ouvrir le menu de navigation');
+        }
+    }
+
+    window.toggleNavMenu = function (event) {
+        if (event) event.preventDefault();
+        var bar = getNavBar();
+        if (!bar) return false;
+        setNavMenu(!bar.classList.contains('nav-open'));
+        return false;
+    };
+
+    document.addEventListener('click', function (event) {
+        var bar = getNavBar();
+        if (!bar || !bar.classList.contains('nav-open')) return;
+        if (!bar.contains(event.target)) setNavMenu(false);
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') setNavMenu(false);
+    });
+
+    document.addEventListener('click', function (event) {
+        var bar = getNavBar();
+        if (!bar) return;
+        var link = event.target && event.target.closest ? event.target.closest('.nav-bar a.nav-link') : null;
+        if (link) setNavMenu(false);
+    });
+
     // Au chargement : le cookie de session est envoyé automatiquement avec la requête.
     ready(function () {
         var widget = document.getElementById('profileWidget');
