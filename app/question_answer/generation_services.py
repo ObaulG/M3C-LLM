@@ -47,11 +47,12 @@ def create_question_generation_job(
     start_page: Optional[int] = None,
     end_page: Optional[int] = None,
     use_batch: bool = False,
-    generate_facts: bool = False
+    generate_facts: bool = False,
+    chunking_strategy_id: Optional[int] = None
 ) -> str:
     """
     Crée un nouveau job de génération de questions.
-    
+
     Args:
         num_questions_per_doc: Nombre de questions à générer par chunk
         model_name: Nom du modèle LLM à utiliser
@@ -63,7 +64,9 @@ def create_question_generation_job(
         end_page: Dernière page (num_page) à traiter (optionnel), pour exclure la fin du livre
         use_batch: Utiliser l'API Batch de Mistral (environ 50% moins cher) pour la génération en masse
         generate_facts: Extraire les faits des réponses de référence générées
-        
+        chunking_strategy_id: ID de la stratégie de chunking (optionnel) : seuls les chunks découpés
+            avec cette stratégie sont traités. Permet de comparer les stratégies entre elles.
+
     Returns:
         job_id: L'ID unique du job créé
     """
@@ -81,7 +84,8 @@ def create_question_generation_job(
             "start_page": start_page,
             "end_page": end_page,
             "use_batch": use_batch,
-            "generate_facts": generate_facts
+            "generate_facts": generate_facts,
+            "chunking_strategy_id": chunking_strategy_id
         },
         total_documents=0  # sera mis à jour lors du traitement avec le nombre de chunks
     )
@@ -681,6 +685,7 @@ async def process_question_generation_job(job_id: str):
     end_page = parameters.get("end_page")  # Dernière page à traiter (optionnel)
     use_batch = parameters.get("use_batch", False)  # Génération via l'API Batch de Mistral
     generate_facts = parameters.get("generate_facts", False)  # Extraction des faits des réponses
+    chunking_strategy_id = parameters.get("chunking_strategy_id")  # Stratégie de chunking (optionnel)
     
     errors = []
     progress = job.get("progress", {})
@@ -708,9 +713,10 @@ async def process_question_generation_job(job_id: str):
             print(f"Chunk {chunk_id} introuvable, job {job_id} échoué")
             return
     else:
-        # Récupérer tous les chunks des documents validés ou d'un document spécifique
+        # Récupérer tous les chunks des documents validés ou d'un document spécifique,
+        # éventuellement restreints à une stratégie de chunking donnée
         async with await get_db_connection() as conn:
-            all_chunks = await database.get_all_text_chunks(conn, document_id)
+            all_chunks = await database.get_all_text_chunks(conn, document_id, chunking_strategy_id)
         # Filtrer par plage de pages (exclusion du sommaire et des pages de fin)
         all_chunks = filter_chunks_by_page_range(all_chunks, start_page, end_page)
         total_chunks = len(all_chunks)
@@ -727,7 +733,7 @@ async def process_question_generation_job(job_id: str):
             )
             return
     
-    print(f"{total_chunks} chunks à traiter..." + (f" (chunk {chunk_id})" if chunk_id else (f" (document {document_id})" if document_id else "")))
+    print(f"{total_chunks} chunks à traiter..." + (f" (chunk {chunk_id})" if chunk_id else (f" (document {document_id})" if document_id else "")) + (f" (stratégie {chunking_strategy_id})" if chunking_strategy_id and not chunk_id else ""))
 
     _update_job(job_id, total_documents=total_chunks)
 

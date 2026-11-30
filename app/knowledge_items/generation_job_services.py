@@ -12,13 +12,20 @@ from app.jobs.manager import (
 JOB_TYPE = "ki-generation"
 
 
-def create_knowledge_generation_job(document_id: int, model: str, source: str) -> str:
+def create_knowledge_generation_job(
+    document_id: int,
+    model: str,
+    source: str,
+    chunking_strategy_id: Optional[int] = None,
+) -> str:
     """Crée un job de génération de knowledge_items pour un document.
 
     Args:
         document_id: ID du document dont tous les chunks seront analysés.
         model: Modèle LLM à utiliser pour l'extraction.
         source: 'chunks' (texte des chunks) ou 'questions' (questions disponibles).
+        chunking_strategy_id: ID de la stratégie de chunking (optionnel) : seuls les
+            chunks découpés avec cette stratégie sont analysés.
 
     Returns:
         job_id: L'ID unique du job créé.
@@ -30,6 +37,7 @@ def create_knowledge_generation_job(document_id: int, model: str, source: str) -
             "document_id": document_id,
             "model_name": model,
             "source": source,
+            "chunking_strategy_id": chunking_strategy_id,
         },
         total_documents=0,
     )
@@ -96,6 +104,7 @@ async def process_knowledge_generation_job(job_id: str):
     document_id = parameters.get("document_id")
     model_name = parameters.get("model_name") or "mistral-large-4"
     source = parameters.get("source") or "chunks"
+    chunking_strategy_id = parameters.get("chunking_strategy_id")
 
     errors = []
     progress = {}
@@ -109,7 +118,7 @@ async def process_knowledge_generation_job(job_id: str):
 
     try:
         async with await get_db_connection() as conn:
-            chunks = await get_all_text_chunks(conn, document_id)
+            chunks = await get_all_text_chunks(conn, document_id, chunking_strategy_id)
     except Exception as e:
         update_knowledge_generation_job(
             job_id=job_id, status="failed", errors=[str(e)], error_message=str(e),

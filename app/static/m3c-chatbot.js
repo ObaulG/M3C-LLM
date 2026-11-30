@@ -7,7 +7,44 @@ const API_URL_RAG_HISTORY = 'http://localhost:8000/api/query/single-doc-rag';
 
 let chatContainer, questionInput, sendButton, loading, modelSelect, selectedModelsDisplay, selectedDocumentRAG;
 let documents = []; // holds the existing documents informations, filled in loadDocumentsId
+let chunkingStrategies = []; // stratégies de chunking disponibles, remplies par loadChunkingStrategies
 let sessions = {}; // Stocke les sessions RAG par document_id
+
+// Charge les stratégies de chunking disponibles et peuple le sélecteur
+async function loadChunkingStrategies() {
+	try {
+		const response = await fetch("/api/chunking-strategies");
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const data = await response.json();
+		chunkingStrategies = data.strategies || [];
+		populateChunkingStrategySelector();
+	} catch (error) {
+		console.error("Erreur lors du chargement des stratégies de chunking:", error);
+	}
+}
+
+function populateChunkingStrategySelector() {
+	const selector = document.getElementById("chunkingStrategy");
+	if (!selector) return;
+	const currentSelection = selector.value;
+	selector.innerHTML = "";
+
+	const defaultOption = document.createElement("option");
+	defaultOption.value = "";
+	defaultOption.textContent = "Toutes les stratégies";
+	selector.appendChild(defaultOption);
+
+	chunkingStrategies.forEach(s => {
+		const option = document.createElement("option");
+		option.value = s.id;
+		option.textContent = s.label + (s.chunks_count !== undefined ? ` (${s.chunks_count} chunks)` : "");
+		selector.appendChild(option);
+	});
+
+	if (currentSelection && chunkingStrategies.some(s => String(s.id) === currentSelection)) {
+		selector.value = currentSelection;
+	}
+}
 
 // Fonction pour sauvegarder une session dans localStorage
 function saveSessionToLocalStorage(documentId, sessionId) {
@@ -231,6 +268,9 @@ async function sendQuestion() {
 
 	// Récupérer les paramètres
 	const rag_monodocument_id = parseInt(selectedDocumentRAG.value);
+	const chunkingStrategySelect = document.getElementById('chunkingStrategy');
+	const chunking_strategy_id = chunkingStrategySelect && chunkingStrategySelect.value !== "" ? parseInt(chunkingStrategySelect.value) : null;
+	const compareStrategies = document.getElementById('compareChunkingStrategies').checked;
 	const params = {
 		question: question,
 		models: selectedModels,
@@ -239,11 +279,14 @@ async function sendQuestion() {
 		use_reranking: document.getElementById('useReranking').checked,
 		use_ontology_enrichment: false,
 		rag_monodocument_id: rag_monodocument_id,
+		chunking_strategy_id: chunking_strategy_id,
 		session_id: rag_monodocument_id ? (sessions[rag_monodocument_id] || localStorage.getItem(`rag_session_${rag_monodocument_id}`)) : null,
 		anonymous_id: getAnonymousUserId(),
 	};
 
-	if (params.models.length > 1) {
+	if (compareStrategies && params.use_rag) {
+		await compareChunkingStrategiesQuery(params);
+	} else if (params.models.length > 1) {
 		await compareQuery(params);
 	} else {
 		await simpleQuery(params);
@@ -333,6 +376,41 @@ async function compareQuery(params) {
 	}
 }
 
+// Compare plusieurs stratégies de chunking sur la même question :
+// appelle /api/query/rag/compare-strategies avec la liste des stratégies
+// disponibles (celles qui ont au moins un chunk), et affiche une réponse par stratégie.
+async function compareChunkingStrategiesQuery(params) {
+	try {
+		const strategyIds = chunkingStrategies
+			.filter(s => !s.chunks_count || s.chunks_count > 0)
+			.map(s => s.id);
+		if (strategyIds.length === 0) {
+			showError('Aucune stratégie de chunking disponible (aucun chunk indexé).');
+			return;
+		}
+
+		const body = { ...params, chunking_strategy_id: null, chunking_strategy_ids: strategyIds };
+		const headers = { 'Content-Type': 'application/json' };
+		const response = await fetch('http://localhost:8000/api/query/rag/compare-strategies', {
+			method: 'POST',
+			headers: headers,
+			body: JSON.stringify(body)
+		});
+		if (!response.ok) {
+			const err = await response.json().catch(() => null);
+			throw new Error(err?.detail || `HTTP error! status: ${response.status}`);
+		}
+		const data = await response.json();
+		console.log(data);
+		const llmResponse = createLLMResponsesTabs(data.responses, chatContainer);
+		chatContainer.appendChild(llmResponse);
+		chatContainer.scrollTop = chatContainer.scrollHeight;
+	} catch (error) {
+		console.error('Erreur:', error);
+		showError('Erreur lors de la comparaison des stratégies de chunking.');
+	}
+}
+
 function showError(message) {
 	const errorDiv = document.createElement('div');
 	errorDiv.className = 'error';
@@ -345,6 +423,9 @@ function showError(message) {
 document.addEventListener('DOMContentLoaded', () => {
 	loadDocumentsId().catch(error => {
 		console.error("Erreur lors du chargement initial des documents:", error);
+	});
+	loadChunkingStrategies().catch(error => {
+		console.error("Erreur lors du chargement initial des stratégies de chunking:", error);
 	});
 
 	chatContainer = document.getElementById('chatContainer');

@@ -95,6 +95,7 @@ class QuestionSearchRequest(BaseModel):
     document_id: Optional[int] = None
     page: Optional[int] = None
     keyword: Optional[str] = None
+    chunking_strategy_id: Optional[int] = None  # ne garder que les questions liées à un chunk de cette stratégie
 
 
 class SessionQuestionProposalItem(BaseModel):
@@ -445,6 +446,24 @@ async def search_questions_by_natural_language(
                 page_question_ids = {row[0] for row in await cur.fetchall()}
                 results = [r for r in results if r["question_id"] in page_question_ids]
 
+    # Filtrer par stratégie de chunking si fournie (questions liées à un chunk
+    # découpé avec cette stratégie)
+    if request.chunking_strategy_id is not None:
+        async with await get_db_connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    SELECT DISTINCT tq.question_id
+                    FROM text_questions tq
+                    JOIN text_question_chunks tqc ON tq.question_id = tqc.question_id
+                    JOIN text_chunks tc ON tqc.chunk_id = tc.id
+                    WHERE tc.strategy_id = %s
+                    """,
+                    (request.chunking_strategy_id,)
+                )
+                strategy_question_ids = {row[0] for row in await cur.fetchall()}
+                results = [r for r in results if r["question_id"] in strategy_question_ids]
+
     return results
 
 
@@ -461,12 +480,12 @@ async def _fetch_question_details(question_ids: List[int]) -> dict:
     async with await get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(f"""
-                SELECT q.question_id, q.content, q.status, q.difficulty_level, tc.num_page
+                SELECT q.question_id, q.content, q.status, q.difficulty_level, tc.num_page, tc.strategy_id
                 FROM text_questions q
                 LEFT JOIN text_question_chunks qc ON qc.question_id = q.question_id
                 LEFT JOIN text_chunks tc ON tc.id = qc.chunk_id
                 WHERE q.question_id IN ({placeholders})
-                GROUP BY q.question_id, q.content, q.status, q.difficulty_level, tc.num_page
+                GROUP BY q.question_id, q.content, q.status, q.difficulty_level, tc.num_page, tc.strategy_id
             """, tuple(question_ids))
             rows = await cur.fetchall()
             await cur.execute(f"""
@@ -480,12 +499,13 @@ async def _fetch_question_details(question_ids: List[int]) -> dict:
     for qid, content in answer_rows:
         answers_by_qid.setdefault(qid, content)
     for row in rows:
-        qid, content, status, difficulty, num_page = row
+        qid, content, status, difficulty, num_page, strategy_id = row
         details[qid] = {
             "content": content,
             "status": status,
             "difficulty_level": difficulty,
             "num_page": num_page,
+            "strategy_id": strategy_id,
             "main_answer": answers_by_qid.get(qid),
         }
     return details

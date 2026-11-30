@@ -34,6 +34,7 @@ from database.database import (
 )
 from qdrant_client import models
 from embedders import get_embedder_instance
+from chunking_strategies import build_strategy_name, content_collection_name
 from .sse_manager import sse_manager
 from app.jobs.manager import (
     create_job as _create_job,
@@ -1019,7 +1020,7 @@ async def process_pdf_indexing_job(job_id: str, chunk_size: int, overlap: int, e
     model_name = embedder.name
     # retrouver le chunking_strategy_id
     # Créer la stratégie de chunking
-    strategy_name = f"recursive_char_{chunk_size}_overlap_{overlap}"
+    strategy_name = build_strategy_name(chunk_size, overlap)
     async with await get_db_connection() as conn:
         chunking_strategy_id = await get_or_create_chunking_strategy(
             conn,
@@ -1191,7 +1192,7 @@ async def process_pdf_indexing_job(job_id: str, chunk_size: int, overlap: int, e
 
         # 5. Créer la collection Qdrant avec le bon format
         vector_size = embedder.dimension
-        collection_name = f"LD-{model_name}-{vector_size}"
+        collection_name = content_collection_name(model_name, vector_size)
 
         try:
             await ensure_qdrant_collection(collection_name, vector_size)
@@ -1213,7 +1214,8 @@ async def process_pdf_indexing_job(job_id: str, chunk_size: int, overlap: int, e
                 # Générer l'embedding
                 embedding = embedder.embed(chunk_info["content"])
                 
-                # Insérer dans Qdrant
+                # Insérer dans Qdrant (avec la stratégie de chunking dans le payload,
+                # pour permettre une récupération filtrée par stratégie)
                 result = await insert_chunk_embedding_qdrant(
                     chunk_id=chunk_id,
                     document_id=doc_id,
@@ -1224,7 +1226,8 @@ async def process_pdf_indexing_job(job_id: str, chunk_size: int, overlap: int, e
                     position_in_page=chunk_info["position_in_page"],
                     token_count=chunk_info["token_count"],
                     metadata=chunk_info.get("metadata", {}),
-                    collection_name=collection_name
+                    collection_name=collection_name,
+                    strategy_id=chunking_strategy_id
                 )
                 print(f"chunk {i} - operation_id: {result.operation_id}")
                 

@@ -32,6 +32,11 @@ class RAGInteraction(BaseModel):
     model: str = Field(..., description="Modèle utilisé pour la réponse")
     k: int = Field(..., description="Nombre de sources demandées")
     use_reranking: bool = Field(default=False, description="Reranking activé ou non")
+    chunking_strategy_id: Optional[int] = Field(
+        default=None,
+        description="Stratégie de chunking utilisée pour la récupération (text_chunking_strategies.id), "
+                    "None si toutes les stratégies mélangées dans la collection sont utilisées"
+    )
     total_time: float = Field(..., description="Temps total de traitement en secondes")
     consumed_energy_Wh: Optional[float] = Field(None, description="Énergie consommée en Wh (modèles locaux)")
     timestamp: datetime = Field(default_factory=datetime.now, description="Horodatage de l'interaction")

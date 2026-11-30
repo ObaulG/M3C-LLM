@@ -177,6 +177,7 @@ async def _index_from_valid_pdf(
                             "chunk_id": chunk_id,
                             "document_id": document_id,
                             "model_name": embedder.name,
+                            "strategy_id": strategy_id,
                             "embedding": embedding,
                             "content": chunk_content,
                             "num_page": page_num,

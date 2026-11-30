@@ -32,6 +32,12 @@ class QuestionGenerationRequest(BaseModel):
         default=None,
         description="ID du chunk spécifique à traiter. Si fourni, prioritaire sur document_id."
     )
+    chunking_strategy_id: Optional[int] = Field(
+        default=None,
+        description="ID de la stratégie de chunking (text_chunking_strategies.id) : seuls les chunks "
+                    "découpés avec cette stratégie sont traités. Si None, tous les chunks sont traités, "
+                    "quelles que soient leurs stratégies. Ignoré si chunk_id est fourni."
+    )
     user_prompt: Optional[str] = Field(
         default=None,
         description="Instructions personnalisées de l'utilisateur pour adapter la génération de questions/réponses au contenu du document (intégrées au prompt de l'agent)."

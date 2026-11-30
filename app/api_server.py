@@ -29,7 +29,9 @@ from database.chatbot_feedback_db import (
 )
 from database.database import (get_db_connection,
                                get_document_id_from_resource_id,
-                               M3C_BASE_URL, get_pdf_name_from_resource_id)
+                               M3C_BASE_URL, get_pdf_name_from_resource_id,
+                               list_chunking_strategies, get_chunking_strategy)
+from chunking_strategies import resolve_strategy_ids, strategy_label
 from rag_session import RAGInteraction
 if hasattr(asyncio, 'WindowsSelectorEventLoopPolicy'):
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -113,6 +115,16 @@ class QueryRequest(BaseModel):
     rag_monodocument_id: Optional[int]= Field(None, description="RAG sur un seul document dont on fournit l'identifiant")
     use_reranking: bool = Field(False, description="Utiliser le reranking pour améliorer les résultats")
     include_quantitative: Optional[bool] = Field(True, description="Inclure les données quantitatives")
+    chunking_strategy_id: Optional[int] = Field(
+        None,
+        description="ID d'une stratégie de chunking (text_chunking_strategies.id) : seules les chunks "
+                    "découpés avec cette stratégie sont récupérés. None = toutes les stratégies."
+    )
+    chunking_strategy_ids: Optional[List[int]] = Field(
+        None,
+        description="Liste d'IDs de stratégies de chunking à comparer (utilisé par "
+                    "/api/query/rag/compare-strategies). Ne pas fournir en même temps que chunking_strategy_id."
+    )
     session_id: Optional[str] = Field(None, description="ID de session pour récupérer l'historique des messages")
     anonymous_id: Optional[str] = Field(None, description="Identifiant anonyme persistant (localStorage) pour les visiteurs non connectés, utilisé pour associer les retours aux messages")
     model_config = ConfigDict(
@@ -398,6 +410,55 @@ async def query_simple(request: QueryRequest, rag_pipeline: RagPipelineDep,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors du traitement de la requête: {str(e)}"
         )
+def _resolve_single_strategy_id(request: QueryRequest) -> Optional[int]:
+    """
+    Valide la sélection de stratégie d'une QueryRequest et retourne l'id unique
+    à utiliser pour une requête RAG simple.
+
+    - chunking_strategy_id seul -> cet id
+    - chunking_strategy_ids avec un seul élément -> cet id
+    - chunking_strategy_ids avec plusieurs éléments -> ValueError (utiliser
+      /api/query/rag/compare-strategies pour comparer)
+    - les deux fournis -> ValueError
+    """
+    ids = resolve_strategy_ids(request.chunking_strategy_id, request.chunking_strategy_ids)
+    if ids is None:
+        return None
+    if len(ids) > 1:
+        raise ValueError(
+            "Plusieurs stratégies demandées : utiliser /api/query/rag/compare-strategies "
+            "pour comparer des stratégies de chunking."
+        )
+    return ids[0]
+
+
+@app.get("/api/chunking-strategies",
+         tags=["Query"])
+async def get_chunking_strategies():
+    """
+    Liste toutes les stratégies de chunking définies (text_chunking_strategies),
+    avec le nombre de chunks associés à chacune. Permet de choisir une stratégie
+    spécifique (ou plusieurs à comparer) dans les appels RAG, la génération de
+    questions, les sessions et les knowledge components.
+    """
+    try:
+        async with await get_db_connection() as conn:
+            strategies = await list_chunking_strategies(conn, with_chunk_counts=True)
+    except Exception as e:
+        logger.error(f"Erreur lors de la récupération des stratégies de chunking: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erreur lors de la récupération des stratégies de chunking: {str(e)}"
+        )
+    return {
+        "strategies": [
+            {**s, "label": strategy_label(s)} for s in strategies
+        ],
+        "count": len(strategies),
+        "timestamp": datetime.now().isoformat(),
+    }
+
+
 @app.post("/api/query/rag",
           response_model=QueryResponse,
           tags=["Query"])
@@ -420,6 +481,7 @@ async def query_rag(request: QueryRequest, rag_pipeline: RagPipelineDep,
     resolved_api_key = await async_require_mistral_api_key(mistral_api_key or x_mistral_api_key, m3c_api_key, authorization)
     try:
         logger.info(f"\n[{datetime.now().isoformat()}] Nouvelle requête: {request.question}")
+        strategy_id = _resolve_single_strategy_id(request)
 
         # On obtient ici un resource_id, on veut le document_id correspondant
         doc_id = request.rag_monodocument_id
@@ -433,7 +495,13 @@ async def query_rag(request: QueryRequest, rag_pipeline: RagPipelineDep,
             final_prompt=None,
             sources=None,
             specified_document_id=doc_id,
+            chunking_strategy_id=strategy_id,
             api_key=resolved_api_key,
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
         )
     except Exception as e:
         logger.error(f"[{datetime.now().isoformat()}] ERREUR: {str(e)}")
@@ -444,6 +512,83 @@ async def query_rag(request: QueryRequest, rag_pipeline: RagPipelineDep,
     user_id = auth.user_id_from_token(m3c_api_key)
     response = await _build_query_rag_response(request, answer, retrieval_results, total_time, consumed_energy_Wh, usage_info, user_id)
     return response
+
+@app.post("/api/query/rag/compare-strategies",
+          response_model=QueryCompareResponse,
+          tags=["Query"])
+async def query_rag_compare_strategies(request: QueryRequest, rag_pipeline: RagPipelineDep,
+                                       m3c_api_key: Optional[str] = Cookie(default=None),
+                                       mistral_api_key: Optional[str] = None,
+                                       authorization: Optional[str] = None,
+                                       x_mistral_api_key: Optional[str] = Header(default=None, alias="X-Mistral-Api-Key")):
+    """
+    Compare plusieurs stratégies de chunking sur la même question :
+    pour chaque stratégie demandée (chunking_strategy_ids, ou chunking_strategy_id
+    unique), la récupération RAG ne porte que sur les chunks de cette stratégie,
+    puis une réponse est générée avec le modèle demandé. Une QueryResponse par
+    stratégie est retournée (avec chunking_strategy_id et chunking_strategy_label
+    dans les metadata), ce qui permet de comparer l'effet de la taille des chunks,
+    de l'overlap, etc.
+    """
+    resolved_api_key = await async_require_mistral_api_key(mistral_api_key or x_mistral_api_key, m3c_api_key, authorization)
+    time_start = time.time()
+    try:
+        strategy_ids = resolve_strategy_ids(request.chunking_strategy_id, request.chunking_strategy_ids)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    if not strategy_ids or len(strategy_ids) < 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Fournir 'chunking_strategy_ids' (liste d'ids de stratégies) pour comparer des stratégies."
+        )
+    try:
+        logger.info(f"\n[{datetime.now().isoformat()}] Comparaison de stratégies de chunking {strategy_ids}: {request.question}")
+
+        doc_id = request.rag_monodocument_id
+        if request.rag_monodocument_id:
+            doc_id = get_document_id_from_resource_id(await get_db_connection(), request.rag_monodocument_id)
+
+        # infos des stratégies pour les metadata des réponses
+        strategies_info = {}
+        async with await get_db_connection() as conn:
+            for sid in strategy_ids:
+                strategies_info[sid] = await get_chunking_strategy(conn, sid)
+
+        results = await rag_pipeline.query_rag_compare_strategies(
+            prompt=request.question,
+            model=request.models[0],
+            chunking_strategy_ids=strategy_ids,
+            reranking="bm25+" if request.use_reranking else None,
+            k=request.k,
+            specified_document_id=doc_id,
+            api_key=resolved_api_key,
+        )
+    except Exception as e:
+        logger.error(f"[{datetime.now().isoformat()}] ERREUR: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erreur lors du traitement de la requête: {str(e)}"
+        )
+
+    user_id = auth.user_id_from_token(m3c_api_key)
+    responses_list = []
+    for result in results:
+        sid = result["strategy_id"]
+        sub_request = request.model_copy(update={"chunking_strategy_id": sid, "chunking_strategy_ids": None})
+        response = await _build_query_rag_response(
+            sub_request, result["answer"], result["sources"], result["total_time"],
+            result["consumed_energy_Wh"], result.get("usage_info"), user_id
+        )
+        response.metadata["chunking_strategy_id"] = sid
+        response.metadata["chunking_strategy_label"] = strategy_label(strategies_info.get(sid))
+        responses_list.append(response)
+    return QueryCompareResponse(
+        responses=responses_list,
+        timestamp=str(datetime.now().isoformat()),
+        total_time=time.time() - time_start,
+        metadata={"compared_chunking_strategy_ids": strategy_ids}
+    )
+
 
 @app.post("/api/query/rag/tutorial",
           response_model=QueryResponse,
@@ -594,10 +739,15 @@ async def query_compare(request: QueryRequest, rag_pipeline: RagPipelineDep,
     final_prompt, best_documents, scores = request.question, None, None
     reranking = "bm25+" if request.use_reranking else None
     if request.use_rag:
+        try:
+            strategy_id = _resolve_single_strategy_id(request)
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
         final_prompt, best_documents = await rag_pipeline.rag_preprocess(prompt=request.question,
                                                                          reranking=reranking,
                                                                          k=request.k,
                                                                          specified_document_id=request.rag_monodocument_id,
+                                                                         chunking_strategy_id=strategy_id,
                                                                          api_key=resolved_api_key)
         logger.info(best_documents)
     # we keep the query_simple function to get the answer
@@ -675,16 +825,23 @@ async def query_single_doc_rag(request: QueryRequest, rag_pipeline: RagPipelineD
             #print(history_text)
             prompt_with_history = f"Historique de la session:\n{history_text}\n\nNouvelle question: {request.question}"
             logger.info(f"{len(session_messages)} messages dans la session")
+        try:
+            strategy_id = _resolve_single_strategy_id(request)
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
         answer, retrieval_results, total_time, consumed_energy_Wh, usage_info = await rag_pipeline.query_rag(
             prompt=prompt_with_history,
             model=request.models[0],
             k=request.k,
             specified_document_id=request.rag_monodocument_id,
+            chunking_strategy_id=strategy_id,
             reranking="bm25+" if request.use_reranking else None,
             final_prompt=None,
             sources=None,
             api_key=resolved_api_key
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[{datetime.now().isoformat()}] ERREUR: {str(e)}")
         raise HTTPException(
@@ -698,6 +855,7 @@ async def query_single_doc_rag(request: QueryRequest, rag_pipeline: RagPipelineD
         model=request.models[0],
         k=request.k,
         use_reranking=request.use_reranking,
+        chunking_strategy_id=strategy_id,
         total_time=total_time,
         consumed_energy_Wh=consumed_energy_Wh)
     sessions_router.rag_session_manager.add_interaction(session_id=request.session_id,
@@ -757,7 +915,8 @@ async def _rag_preprocess(request: QueryRequest)-> tuple[str, List[RAGSource]]:
     if request.use_rag:
         final_prompt, best_documents = await rag_pipeline.rag_preprocess(request.question,
                                                                 request.use_reranking,
-                                                                         request.k)
+                                                                         request.k,
+                                                                         chunking_strategy_id=request.chunking_strategy_id)
     return final_prompt, best_documents
 
 
@@ -887,6 +1046,7 @@ async def _build_query_rag_response(request: QueryRequest,
             "k": request.k,
             "use_reranking": request.use_reranking,
             "include_quantitative": request.include_quantitative,
+            "chunking_strategy_id": request.chunking_strategy_id,
             "num_sources": len(retrieval_results),
             "token_usage": answer.usage_metadata,
             "consumed_energy_Wh": consumed_energy_Wh,
