@@ -137,7 +137,10 @@ curl http://localhost:6333/collections         # liste des collections
 curl -f http://localhost:8000/                 # l'application répond
 ```
 
-Interface web : `http://<ip_du_serveur>:8000/` — documentation API sur `/docs`.
+Interface web : `http://127.0.0.1:8000/` depuis le serveur (`/docs` pour la
+documentation API). Selon la version du compose, le port 8000 n'est publié que
+sur `127.0.0.1` : l'accès depuis l'extérieur passe par le reverse proxy Apache
+(voir section 8).
 
 ## 6. Exploitation au quotidien
 
@@ -227,10 +230,21 @@ manquent :
 mysql -h <DB_HOST> -u <DB_USER> -p <DB_NAME> < docker/mysql/migrate_missing_tables.sql
 ```
 
-## 8. Sécurité (production)
+## 8. Exposition publique via le reverse proxy Apache
 
-- Ne pas exposer les ports Qdrant (6333/6334) au-delà du serveur : commenter la
-  section `ports` du service `qdrant` dans `docker-compose.yml` — l'application
+Le serveur M3C utilise déjà **Apache** comme frontal : l'application s'y intègre
+sans proxy supplémentaire (pas de Traefik/Caddy). Le `docker-compose.yml` publie
+les ports des conteneurs uniquement sur `127.0.0.1` ; seul Apache expose
+publiquement l'application (vhost `proxy` vers `http://127.0.0.1:8000/`,
+timeouts étendus pour les réponses LLM, `SetEnv no-gzip` pour le streaming SSE).
+
+Configuration complète : voir [docker/README.md](../docker/README.md), section
+« Déploiement derrière Apache (serveur M3C) ».
+
+## 9. Sécurité (production)
+
+- Ne pas exposer les ports Qdrant (6333/6334) au-delà du serveur : ne pas
+  retirer la liaison `127.0.0.1` du `docker-compose.yml` — l'application
   communique avec Qdrant via le réseau Docker interne.
 - Restreindre `bind-address` de MySQL au strict nécessaire (pare-feu) et limiter les
   privilèges de l'utilisateur MySQL à la seule base du projet.
