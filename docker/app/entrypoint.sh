@@ -28,6 +28,10 @@ echo "Qdrant est disponible !"
 # Définir la politique d'event loop pour Linux (évite le problème WindowsSelectorEventLoopPolicy)
 export PYTHONASYNCIODEBUG=0
 
+# Les modules de l'application (api_server, database, auth, auth_middleware, ...)
+# s'importent sans préfixe de package depuis app/ : ajouter /app/app au PYTHONPATH
+export PYTHONPATH="/app:/app/app${PYTHONPATH:+:$PYTHONPATH}"
+
 # Afficher les variables d'environnement pour le débogage
 echo ""
 echo "Variables d'environnement :"
