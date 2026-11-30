@@ -12,6 +12,7 @@ Ce dossier contient la configuration Docker pour conteneuriser l'application LLM
 - [🎯 Commandes de référence rapide](#-commandes-de-référence-rapide)
 - [📊 Services disponibles](#-services-disponibles)
 - [👨‍💻 Développement](#-développement)
+- [🖥️ Déploiement derrière Apache (serveur M3C)](#️-déploiement-derrière-apache-serveur-m3c)
 - [🏭 Production](#-production)
 - [🛠️ Dépannage](#-dépannage)
 - [🔒 Sécurité](#-sécurité)
@@ -205,14 +206,18 @@ mysql -h $DB_HOST -P $DB_PORT -u $DB_USER -p $DB_NAME
 Si des tables manquent, exécutez `docker/mysql/migrate_missing_tables.sql` sur le serveur (fait automatiquement par `import_m3c_dump.sh` en cas d'import).
 
 #### 5. Vérifier Qdrant
-```bash
-# Tester la connexion à Qdrant
-curl http://localhost:6333/readyz
 
-# Devrait retourner {"result":{"ready":true}}
+Qdrant ne publie aucun port sur l'hôte (réseau Docker interne uniquement) : les
+vérifications passent par `docker exec` depuis le conteneur, ou après avoir
+décommenté les ports de debug dans `docker-compose.yml`.
+
+```bash
+# Tester que Qdrant est prêt
+docker exec llmagents-qdrant bash -c ':> /dev/tcp/127.0.0.1/6333' && echo OK
 
 # Voir les collections existantes
-curl http://localhost:6333/collections
+docker exec llmagents-app python -c \
+  "import os, urllib.request; print(urllib.request.urlopen('http://qdrant:6333/collections').read().decode())"
 ```
 
 ---
@@ -571,8 +576,7 @@ docker-compose up -d --build
 |---------|------|-------------|-----|
 | **app** | 8000 | Application FastAPI | [http://localhost:8000](http://localhost:8000) |
 | **app** | 8000 | Documentation Swagger | [http://localhost:8000/docs](http://localhost:8000/docs) |
-| **qdrant** | 6333 | API HTTP Qdrant | `http://localhost:6333` |
-| **qdrant** | 6334 | API gRPC Qdrant | - |
+| **qdrant** | 6333 | API HTTP Qdrant | réseau Docker interne (`http://qdrant:6333`), aucun port publié |
 | **qdrant-init** | - | Création des collections Qdrant (one-shot) | - |
 | **mysql** | 3306 | Base de données MySQL locale (défaut avec `DB_HOST=mysql`) | `localhost:3306` |
 | **MySQL externe** | - | Alternative : base des serveurs M3C | via `DB_HOST` |
@@ -630,7 +634,89 @@ find /app -type f -mtime -1
 
 ---
 
+## 🖥️ Déploiement derrière Apache (serveur M3C)
+
+Le serveur M3C utilise déjà **Apache** comme frontal. L'application Docker s'y
+intègre sans proxy supplémentaire (pas de Traefik/Caddy) : seule l'application
+publie un port, **lié à `127.0.0.1`** (voir `docker-compose.yml`) — Qdrant ne
+publie aucun port (réseau Docker interne). Seul Apache expose l'application
+publiquement.
+
+### 1. Activer les modules Apache nécessaires
+
+```bash
+a2enmod proxy proxy_http headers rewrite
+systemctl reload apache2
+```
+
+### 2. VirtualHost de référence
+
+Ajouter un vhost (ex. `/etc/apache2/sites-available/m3c-llm.conf`) proxyfiant
+vers le conteneur `app` :
+
+```apache
+<VirtualHost *:443>
+    ServerName m3c-llm.exemple.fr
+
+    # TLS (géré par le serveur M3C existant)
+    SSLEngine On
+    SSLCertificateFile /etc/letsencrypt/live/m3c-llm.exemple.fr/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/m3c-llm.exemple.fr/privkey.pem
+
+    # Proxy vers le conteneur app (port publié en 127.0.0.1 uniquement)
+    ProxyPreserveHost On
+    ProxyPass        / http://127.0.0.1:8000/
+    ProxyPassReverse / http://127.0.0.1:8000/
+
+    # Réponses LLM lentes : timeouts étendus (défaut Apache : 30 s)
+    ProxyTimeout 600
+    Timeout 600
+
+    # Uploads batch (JSONL / PDF) : limite de corps de requête 500 Mo
+    LimitRequestBody 524288000
+
+    # Ne pas compresser : mod_deflate bufferiserait le streaming des réponses LLM
+    SetEnv no-gzip
+
+    # En-têtes de sécurité
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+</VirtualHost>
+
+# Redirection HTTP -> HTTPS
+<VirtualHost *:80>
+    ServerName m3c-llm.exemple.fr
+    RewriteEngine On
+    RewriteRule ^(.*)$ https://%{HTTP_HOST}$1 [R=301,L]
+</VirtualHost>
+```
+
+Puis :
+
+```bash
+a2ensite m3c-llm
+apachectl configtest
+systemctl reload apache2
+```
+
+### 3. Points d'attention
+
+- **Timeouts** : `ProxyTimeout`/`Timeout` (300-600 s) sont indispensables, les
+  réponses LLM dépassent largement les 30 s par défaut.
+- **Streaming** : `mod_deflate` ou tout filtre de réponse bufferise le streaming
+  SSE des réponses du chatbot → `SetEnv no-gzip` (ou désactiver `mod_deflate`
+  pour ce vhost).
+- **`LimitRequestBody`** : vérifier la valeur existante sur le serveur M3C si
+  les uploads batch échouent.
+- **Isolation des services** : seuls les ports d'`app` sont proxifiés ; Qdrant
+  ne publique aucun port (réseau Docker interne uniquement) et le MySQL local
+  (profil `local-db`) reste lié à `127.0.0.1`.
+
+---
+
 ## 🏭 Production
+
 
 ### Bonnes pratiques
 
