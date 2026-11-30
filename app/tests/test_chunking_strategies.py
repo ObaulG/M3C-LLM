@@ -113,5 +113,31 @@ class TestBuildStrategyFilterQdrant(unittest.TestCase):
         self.assertEqual(list(cond.match.any), [1, 2, 3])
 
 
+class TestIndexingModelsAcceptStrategyId(unittest.TestCase):
+    """Les requêtes d'indexation acceptent un chunking_strategy_id optionnel
+    pour réutiliser une stratégie de chunking existante telle quelle."""
+
+    def test_index_documents_request_accepts_strategy_id(self):
+        from indexing.models import IndexDocumentsRequest
+        r = IndexDocumentsRequest(
+            indexation_type="pdf-from-m3c",
+            chunk_size=1500,
+            chunk_overlap=200,
+            chunking_strategy_id=3,
+        )
+        self.assertEqual(r.chunking_strategy_id, 3)
+        self.assertEqual(r.chunk_size, 1500)
+
+    def test_index_documents_request_strategy_id_defaults_to_none(self):
+        from indexing.models import IndexDocumentsRequest
+        r = IndexDocumentsRequest(indexation_type="all-with-text")
+        self.assertIsNone(r.chunking_strategy_id)
+
+    def test_index_job_request_accepts_strategy_id(self):
+        from indexing.models import IndexJobRequest
+        r = IndexJobRequest(chunking_strategy_id=7)
+        self.assertEqual(r.chunking_strategy_id, 7)
+
+
 if __name__ == "__main__":
     unittest.main()
