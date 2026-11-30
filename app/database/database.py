@@ -643,22 +643,38 @@ async def list_chunking_strategies(conn, with_chunk_counts: bool = True) -> List
     Liste toutes les stratégies de chunking définies, avec le nombre de
     chunks associés à chacune (si with_chunk_counts).
 
+    Si le comptage via text_chunks échoue (table absente, etc.), on relance
+    la requête sans la colonne chunks_count plutôt que d'échouer : la liste
+    des stratégies doit rester disponible.
+
     Returns:
         Liste de dicts (id, name, description, method, chunk_size, char_size,
-        overlap, created_at, chunks_count).
+        overlap, created_at, chunks_count si with_chunk_counts).
     """
-    query = """
+    base_query = """
         SELECT s.id, s.name, s.description, s.method, s.chunk_size, s.char_size, s.overlap, s.created_at
+        FROM text_chunking_strategies s ORDER BY s.id ASC
     """
+    query = base_query
     if with_chunk_counts:
-        query += """,
+        query = """
+        SELECT s.id, s.name, s.description, s.method, s.chunk_size, s.char_size, s.overlap, s.created_at,
             (SELECT COUNT(*) FROM text_chunks tc WHERE tc.strategy_id = s.id) AS chunks_count
+        FROM text_chunking_strategies s ORDER BY s.id ASC
         """
-    query += " FROM text_chunking_strategies s ORDER BY s.id ASC"
 
     async with conn.cursor() as cur:
-        await cur.execute(query)
-        rows = await cur.fetchall()
+        try:
+            await cur.execute(query)
+            rows = await cur.fetchall()
+        except Exception:
+            if not with_chunk_counts:
+                raise
+            # repli sans le comptage des chunks
+            with_chunk_counts = False
+            async with conn.cursor() as cur2:
+                await cur2.execute(base_query)
+                rows = await cur2.fetchall()
         strategies = []
         for row in rows:
             strategy = {
