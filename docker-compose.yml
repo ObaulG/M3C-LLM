@@ -12,7 +12,8 @@ services:
     volumes:
       - qdrant_data:/qdrant/storage
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6333/readyz"]
+      # L'image Qdrant ne contient ni curl ni wget : test TCP via bash.
+      test: [ "CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333'" ]
       interval: 10s
       timeout: 5s
       retries: 10
