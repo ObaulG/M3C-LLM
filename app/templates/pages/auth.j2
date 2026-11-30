@@ -265,13 +265,7 @@
         <button class="btn" onclick="handleLogout()">Se déconnecter</button>
     </div>
 
-    <div class="nav-links">
-        <a href="{{ static_prefix }}profile.html">Mon Profil</a>
-        <a href="{{ static_prefix }}m3c-chatbot.html">ChatBot RAG</a>
-        <a href="{{ static_prefix }}question_session.html">Chatbot Inversé</a>
-        <a href="{{ static_prefix }}questions_management.html">Gestion Q/R</a>
-        <a href="{{ static_prefix }}rag_visualization.html">Visualisation RAG</a>
-    </div>
+    {{ nav_bar(page='auth.html', page_dir='root', container='nav-links') }}
 </div>
 {% endblock %}
 
