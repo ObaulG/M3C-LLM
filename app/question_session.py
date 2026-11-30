@@ -1,6 +1,6 @@
 # services/session_service.py
 import uuid
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 from datetime import datetime
 from pydantic import BaseModel
 

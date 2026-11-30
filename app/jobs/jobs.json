@@ -291563,5 +291563,30 @@
     "total_items": 49147,
     "processed_items": 45470,
     "id_embeddings_missing": []
+  },
+  "9317435d-e13e-4fb1-955a-cf1df309fbfd": {
+    "job_id": "9317435d-e13e-4fb1-955a-cf1df309fbfd",
+    "job_type": "indexing",
+    "document_categories": [
+      "pdf-from-m3c"
+    ],
+    "status": "running",
+    "created_at": "2026-11-30T10:54:01.379617",
+    "updated_at": "2026-11-30T10:54:03.070214",
+    "parameters": {
+      "chunk_size": 2700,
+      "chunk_overlap": 400,
+      "embedder_name": "mistral-embed"
+    },
+    "progress": {
+      "317": {
+        "status": "processing",
+        "started_at": "2026-11-30T10:54:02.709514"
+      }
+    },
+    "error_message": null,
+    "total_items": 20,
+    "processed_items": 0,
+    "id_embeddings_missing": []
   }
 }
