@@ -11,5 +11,9 @@ Pour les détails techniques de l'application, consulter les différents fichier
 
 # Tutoriel : déploiement local avec Docker
 
-_à rédiger_
+Voir [docker/README.md](docker/README.md).
+
+# Tutoriel : déploiement sur un serveur Debian (MySQL externe)
+
+Voir [docs/deployement-serveur-debian.md](docs/deployement-serveur-debian.md).
 
