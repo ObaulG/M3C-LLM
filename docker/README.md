@@ -206,14 +206,18 @@ mysql -h $DB_HOST -P $DB_PORT -u $DB_USER -p $DB_NAME
 Si des tables manquent, exécutez `docker/mysql/migrate_missing_tables.sql` sur le serveur (fait automatiquement par `import_m3c_dump.sh` en cas d'import).
 
 #### 5. Vérifier Qdrant
-```bash
-# Tester la connexion à Qdrant
-curl http://localhost:6333/readyz
 
-# Devrait retourner {"result":{"ready":true}}
+Qdrant ne publie aucun port sur l'hôte (réseau Docker interne uniquement) : les
+vérifications passent par `docker exec` depuis le conteneur, ou après avoir
+décommenté les ports de debug dans `docker-compose.yml`.
+
+```bash
+# Tester que Qdrant est prêt
+docker exec llmagents-qdrant bash -c ':> /dev/tcp/127.0.0.1/6333' && echo OK
 
 # Voir les collections existantes
-curl http://localhost:6333/collections
+docker exec llmagents-app python -c \
+  "import os, urllib.request; print(urllib.request.urlopen('http://qdrant:6333/collections').read().decode())"
 ```
 
 ---
@@ -572,8 +576,7 @@ docker-compose up -d --build
 |---------|------|-------------|-----|
 | **app** | 8000 | Application FastAPI | [http://localhost:8000](http://localhost:8000) |
 | **app** | 8000 | Documentation Swagger | [http://localhost:8000/docs](http://localhost:8000/docs) |
-| **qdrant** | 6333 | API HTTP Qdrant | `http://localhost:6333` |
-| **qdrant** | 6334 | API gRPC Qdrant | - |
+| **qdrant** | 6333 | API HTTP Qdrant | réseau Docker interne (`http://qdrant:6333`), aucun port publié |
 | **qdrant-init** | - | Création des collections Qdrant (one-shot) | - |
 | **mysql** | 3306 | Base de données MySQL locale (défaut avec `DB_HOST=mysql`) | `localhost:3306` |
 | **MySQL externe** | - | Alternative : base des serveurs M3C | via `DB_HOST` |
@@ -634,9 +637,10 @@ find /app -type f -mtime -1
 ## 🖥️ Déploiement derrière Apache (serveur M3C)
 
 Le serveur M3C utilise déjà **Apache** comme frontal. L'application Docker s'y
-intègre sans proxy supplémentaire (pas de Traefik/Caddy) : les conteneurs
-publient leurs ports **uniquement sur `127.0.0.1`** (voir `docker-compose.yml`),
-seul Apache les expose publiquement.
+intègre sans proxy supplémentaire (pas de Traefik/Caddy) : seule l'application
+publie un port, **lié à `127.0.0.1`** (voir `docker-compose.yml`) — Qdrant ne
+publie aucun port (réseau Docker interne). Seul Apache expose l'application
+publiquement.
 
 ### 1. Activer les modules Apache nécessaires
 
@@ -706,8 +710,8 @@ systemctl reload apache2
 - **`LimitRequestBody`** : vérifier la valeur existante sur le serveur M3C si
   les uploads batch échouent.
 - **Isolation des services** : seuls les ports d'`app` sont proxifiés ; Qdrant
-  (6333/6334) et MySQL (3306) restent sur `127.0.0.1` et ne doivent pas être
-  exposés publiquement.
+  ne publique aucun port (réseau Docker interne uniquement) et le MySQL local
+  (profil `local-db`) reste lié à `127.0.0.1`.
 
 ---
 
