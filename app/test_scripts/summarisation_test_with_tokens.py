@@ -1,12 +1,12 @@
 import os
 import json
 from summariser import Summariser
-from helper import extract_text_from_pdf, split_text_in_chunks
+from helper import extract_text_from_pdf, extract_text_from_pdf_url, split_text_in_chunks, M3C_BASE_URL
 from agents.token_monitor import monitor_agent_call, print_token_info
 from agents.summariser_agent import ChunkSummaryRequestInput, MergeSummariesRequestInput
 
 DOCUMENT_ID = "38c34c19a42af9abdec31f62cc5353abdc4e6f25.pdf"
-FOLDER = r"C:\Users\xenyi\Documents\Ressources-Pro\Thèse\M3C-documents"
+PDF_URL = f"{M3C_BASE_URL}{DOCUMENT_ID}"
 
 class TokenMonitoringSummariser(Summariser):
     """
@@ -38,7 +38,10 @@ class TokenMonitoringSummariser(Summariser):
         # Réinitialiser les compteurs
         self.reset_token_counters()
         
-        document_content = extract_text_from_pdf(document_path)
+        if document_path.startswith("http"):
+            document_content = extract_text_from_pdf_url(document_path)
+        else:
+            document_content = extract_text_from_pdf(document_path)
         chunks = split_text_in_chunks(document_content, self.chunk_size)
         depth = 0
         print(f"Début du résumé avec surveillance des tokens")
@@ -165,7 +168,7 @@ def main():
     summariser = TokenMonitoringSummariser("mistral-medium-latest")
     
     # Résumer le document avec surveillance des tokens
-    summary = summariser.summarise_with_token_monitoring(DOCUMENT_ID, os.path.join(FOLDER, DOCUMENT_ID))
+    summary = summariser.summarise_with_token_monitoring(DOCUMENT_ID, PDF_URL)
     
     # Afficher le résumé final
     print(f"\nRésumé final:")

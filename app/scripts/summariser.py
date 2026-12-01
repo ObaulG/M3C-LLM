@@ -5,7 +5,7 @@ import os
 from atomic_agents.utils import token_counter
 
 from agents.mistral_client import get_mistral_client
-from helper import extract_text_from_pdf, split_text_in_chunks
+from helper import extract_text_from_pdf, extract_text_from_pdf_url, split_text_in_chunks
 from agents.summariser_agent import *
 
 class Summariser():
@@ -37,8 +37,10 @@ class Summariser():
 
     def summarise(self, document_id: str, document_path: str):
 
-        #print(f"hello: {self.token_counter.count_text(self.model, "hello")}")
-        document_content = extract_text_from_pdf(document_path)
+        if document_path.startswith("http"):
+            document_content = extract_text_from_pdf_url(document_path)
+        else:
+            document_content = extract_text_from_pdf(document_path)
         chunks = split_text_in_chunks(document_content, self.chunk_size)
         depth = 0
         print(f"Début du résumé")
