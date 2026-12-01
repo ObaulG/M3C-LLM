@@ -1,5 +1,8 @@
+import io
+
 import pdfplumber
 from langchain_text_splitters import NLTKTextSplitter
+from urllib.request import urlopen
 
 from sentence_transformers import SentenceTransformer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -15,10 +18,22 @@ def calculate_cosine_similarity(text1: str, text2: str) -> float:
     similarity = cosine_similarity([embeddings[0]], [embeddings[1]])[0][0]
     return round(similarity, 2)  # Arrondi à 2 décimales
 
+M3C_BASE_URL = "https://m3c.universita.corsica/files/original/"
+
 def extract_text_from_pdf(pdf_path: str) -> str:
     """Extraire le texte d'un fichier PDF."""
     text = ""
     with pdfplumber.open(pdf_path) as pdf:
+        for page in pdf.pages:
+            text += page.extract_text() + "\n"
+    return text
+
+def extract_text_from_pdf_url(pdf_url: str) -> str:
+    """Extraire le texte d'un fichier PDF accessible via une URL."""
+    with urlopen(pdf_url) as response:
+        pdf_bytes = response.read()
+    text = ""
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
         for page in pdf.pages:
             text += page.extract_text() + "\n"
     return text

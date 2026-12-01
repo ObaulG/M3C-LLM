@@ -1,11 +1,10 @@
-import os
 from summariser import Summariser
-from helper import extract_text_from_pdf
+from helper import M3C_BASE_URL
 from agents.token_monitor import monitor_agent_call, print_token_info
 from agents.summariser_agent import ChunkSummaryRequestInput, MergeSummariesRequestInput
 
 DOCUMENT_ID = "dbd5f14a9e6545880b0cd505583ea7d1fe1e8b3d.pdf"
-FOLDER = r"C:\Users\xenyi\Documents\Ressources-Pro\Thèse\M3C-documents"
+PDF_URL = f"{M3C_BASE_URL}{DOCUMENT_ID}"
 
 
 def main():
@@ -78,7 +77,7 @@ def main():
         print("=" * 60)
         
         # Appeler la méthode originale qui utilisera maintenant nos versions avec surveillance
-        summary = summariser.summarise(DOCUMENT_ID, os.path.join(FOLDER, DOCUMENT_ID))
+        summary = summariser.summarise(DOCUMENT_ID, PDF_URL)
         
         # Afficher le résumé final
         print(f"\nRésumé final:")
