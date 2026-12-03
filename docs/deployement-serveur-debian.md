@@ -121,6 +121,14 @@ Le service `mysql` du `docker-compose.yml` est en **opt-in** (profil `local-db`)
 Le premier `--build` peut prendre plusieurs minutes (téléchargement des dépendances
 Python). Les suivants utilisent le cache Docker.
 
+> **Conflit d'IP avec le LAN** : Docker alloue par défaut ses réseaux ponts dans
+> `172.17.0.0/12` puis dans `192.168.0.0/16`. Si le réseau du serveur se trouve dans
+> ces plages (ex. `192.168.1.x`), un pont Docker peut entrer en collision avec lui.
+> Le `docker-compose.yml` fixe `llmagents-network` sur `DOCKER_SUBNET` (défaut
+> `172.28.0.0/24`, convention du serveur M3C, à ajuster dans `.env` si besoin). Pour contraindre également le pont
+> `docker0` et les autres réseaux Docker, voir la section Dépannage « Conflit d'IP » de
+> `docker/README.md` (pool `default-address-pools` dans `/etc/docker/daemon.json`).
+
 ## 5. Vérifier le déploiement
 
 ```bash
