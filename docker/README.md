@@ -883,6 +883,41 @@ docker exec -it llmagents-app curl -v http://localhost:8000/api/health
 - Vérifiez les logs : `docker-compose logs app`
 - Attendez que l'application soit prête (peut prendre 1-2 min)
 
+#### 6. Conflit d'IP entre Docker et le réseau du serveur
+**Symptômes** : perte de connectivité réseau depuis/après le serveur, machines du LAN injoignables, `ping` erratique, alerte de conflit d'adresse IP remontée par l'admin.
+
+**Cause** : Docker alloue par défaut ses réseaux ponts dans `172.17.0.0/12` (ponts `docker0`, `br-xxxx`), puis dans `192.168.0.0/16` (blocs `/20`, le premier couvrant `192.168.0.0` – `192.168.15.255`). Si le LAN du serveur se trouve dans ces plages, un pont Docker entre en collision avec lui.
+
+**Diagnostic** :
+```bash
+# Sous-réseaux effectivement pris par Docker
+docker network inspect $(docker network ls -q) --format '{{.Name}} {{(index .IPAM.Config 0).Subnet}}'
+
+# Plage du LAN du serveur
+ip -4 addr show
+```
+
+**Solutions** :
+- Le `docker-compose.yml` fixe le réseau `llmagents-network` sur le sous-réseau `DOCKER_SUBNET` (défaut `10.201.0.0/24`), choisi hors des plages Docker par défaut. Si `10.201.x` est déjà utilisé sur votre réseau, changez la valeur dans `.env`.
+- Après modification, recréez le réseau :
+  ```bash
+  docker-compose down
+  docker network rm m3c-llm_llmagents-network 2>/dev/null
+  docker-compose up -d
+  ```
+- Pour contraindre **tous** les réseaux Docker (pont `docker0` inclus), configurer `/etc/docker/daemon.json` avec un pool hors du LAN, puis redémarrer le démon :
+  ```json
+  {
+    "default-address-pools": [
+      { "base": "10.210.0.0/16", "size": 24 }
+    ]
+  }
+  ```
+  ```bash
+  sudo systemctl restart docker
+  ```
+  ⚠️ Redémarrez ensuite les conteneurs : les anciens ponts créés dans les plages par défaut subsistent jusqu'à leur suppression (`docker network prune`).
+
 ---
 
 ## 🔒 Sécurité
