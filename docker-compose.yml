@@ -171,13 +171,14 @@ volumes:
     driver: local
 
 # Réseau dédié pour la communication entre les services.
-# Sous-réseau explicite : sans cette contrainte, Docker pioche dans ses pools
-# par défaut (172.17-31.x puis 192.168.x), ce qui peut entrer en conflit avec le
-# LAN du serveur. DOCKER_SUBNET (dans .env) permet de choisir une plage sans
-# collision avec le réseau existant.
+# Sous-réseau explicite (plage 172.x, convention du serveur M3C) : sans cette
+# contrainte, Docker pioche dans ses pools par défaut (172.17-31.x puis
+# 192.168.x), ce qui peut entrer en conflit avec le LAN du serveur.
+# DOCKER_SUBNET (dans .env) permet de choisir une plage sans collision avec le
+# réseau existant.
 networks:
   llmagents-network:
     driver: bridge
     ipam:
       config:
-        - subnet: ${DOCKER_SUBNET:-10.201.0.0/24}
+        - subnet: ${DOCKER_SUBNET:-172.28.0.0/24}

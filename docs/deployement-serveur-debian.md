@@ -125,7 +125,7 @@ Python). Les suivants utilisent le cache Docker.
 > `172.17.0.0/12` puis dans `192.168.0.0/16`. Si le réseau du serveur se trouve dans
 > ces plages (ex. `192.168.1.x`), un pont Docker peut entrer en collision avec lui.
 > Le `docker-compose.yml` fixe `llmagents-network` sur `DOCKER_SUBNET` (défaut
-> `10.201.0.0/24`, à ajuster dans `.env` si besoin). Pour contraindre également le pont
+> `172.28.0.0/24`, convention du serveur M3C, à ajuster dans `.env` si besoin). Pour contraindre également le pont
 > `docker0` et les autres réseaux Docker, voir la section Dépannage « Conflit d'IP » de
 > `docker/README.md` (pool `default-address-pools` dans `/etc/docker/daemon.json`).
 

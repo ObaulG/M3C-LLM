@@ -898,7 +898,7 @@ ip -4 addr show
 ```
 
 **Solutions** :
-- Le `docker-compose.yml` fixe le réseau `llmagents-network` sur le sous-réseau `DOCKER_SUBNET` (défaut `10.201.0.0/24`), choisi hors des plages Docker par défaut. Si `10.201.x` est déjà utilisé sur votre réseau, changez la valeur dans `.env`.
+- Le `docker-compose.yml` fixe le réseau `llmagents-network` sur le sous-réseau `DOCKER_SUBNET` (défaut `172.28.0.0/24`, convention du serveur M3C). Si `172.28.x` est déjà utilisé sur votre réseau, changez la valeur dans `.env`.
 - Après modification, recréez le réseau :
   ```bash
   docker-compose down
