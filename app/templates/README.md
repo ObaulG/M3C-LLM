@@ -33,11 +33,14 @@ Toutes les pages du portail sont listées **une seule fois** dans
 un en-tête complet : titre + sous-titre + barre de navigation (toutes les
 pages, avec la page courante marquée `active`) + zone profil.
 
-La navigation est repliée dans un **menu burger** (bouton `.nav-burger`) :
-les liens ne sont pas affichés directement dans l'en-tête pour alléger la
-barre ; un clic sur le bouton ouvre le panneau déroulant (`.nav-bar.nav-open`,
-piloté par `toggleNavMenu()` dans `app/static/auth_widget.js`). Le panneau se
-ferme au clic à l'extérieur, sur Échap, ou après un clic sur un lien.
+Les **premiers liens** de la liste (`inline_count`, 5 par défaut :
+Index, Explications, ChatBot RAG, Chatbot Inversé, Visualisation RAG) sont
+affichés directement dans l'en-tête ; **le reste est replié dans un menu
+burger** (bouton `.nav-burger`) : un clic ouvre le panneau déroulant
+(`.nav-bar.nav-open > .nav-menu`, piloté par `toggleNavMenu()` dans
+`app/static/auth_widget.js`). Le panneau se ferme au clic à l'extérieur, sur
+Échap, ou après un clic sur un lien. Pour modifier le nombre de liens affichés
+directement : paramètre `inline_count` de la macro `nav_bar()`.
 
 ```jinja
 {{ header(
