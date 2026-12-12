@@ -2612,6 +2612,32 @@ let currentDocumentSessions = [];
 // Propositions de questions générées par l'agent (jamais sauvegardées en BDD par l'agent)
 let sessionGenProposals = [];
 
+// Déplie ou replie le bloc de génération automatique (état mémorisé)
+function toggleSessionGenBlock(forceCollapsed) {
+    const block = document.getElementById('sessionGenBlock');
+    if (!block) return;
+    const collapsed = typeof forceCollapsed === 'boolean'
+        ? forceCollapsed
+        : !block.classList.contains('collapsed');
+    block.classList.toggle('collapsed', collapsed);
+    const btn = document.getElementById('sessionGenToggle');
+    if (btn) {
+        btn.textContent = collapsed ? 'Afficher ▼' : 'Réduire ▲';
+        btn.setAttribute('aria-expanded', String(!collapsed));
+    }
+    try {
+        localStorage.setItem('sessionGenCollapsed', collapsed ? '1' : '0');
+    } catch (e) {}
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    let collapsed = false;
+    try {
+        collapsed = localStorage.getItem('sessionGenCollapsed') === '1';
+    } catch (e) {}
+    toggleSessionGenBlock(collapsed);
+});
+
 // Affiche ou masque le panneau intégré de gestion des sessions
 function toggleSessionsPanel() {
     const panel = document.getElementById('sessionsPanel');
@@ -2703,6 +2729,22 @@ function createNewSession() {
     showSessionEditor();
 }
 
+// Met à jour la bannière d'édition affichée au-dessus de la liste des questions
+function updateSessionEditingBanner() {
+    const banner = document.getElementById('sessionEditingBanner');
+    const text = document.getElementById('sessionEditingBannerText');
+    if (!banner || !text) return;
+    if (currentEditingSession) {
+        const label = currentEditingSession.session_id ? currentEditingSession.title : 'nouvelle session (non enregistrée)';
+        text.innerHTML = '✏️ <strong>Édition de session en cours</strong> : « ' + label +
+            ' » — les questions listées ci-dessous restent filtrables ; cliquez sur « + Session » sur une question pour l\'ajouter à la session en cours d\'édition.';
+        banner.style.display = 'flex';
+    } else {
+        text.textContent = '';
+        banner.style.display = 'none';
+    }
+}
+
 // Affiche l'éditeur de session intégré dans la page
 function showSessionEditor() {
     const editor = document.getElementById('sessionEditor');
@@ -2715,6 +2757,7 @@ function showSessionEditor() {
     }
     document.getElementById('sessionTitle').value = currentEditingSession.title;
     document.getElementById('sessionDescription').value = currentEditingSession.description || "";
+    updateSessionEditingBanner();
     renderSessionQuestions();
     setupDragAndDrop();
     // Mettre à jour les boutons « + Session » des cartes existantes sans recharger la liste
@@ -2727,6 +2770,7 @@ function cancelSessionEditing() {
     if (editor) editor.style.display = 'none';
     const wasEditing = currentEditingSession !== null;
     currentEditingSession = null;
+    updateSessionEditingBanner();
     if (wasEditing) {
         clearSessionButtonsOnCards();
     }

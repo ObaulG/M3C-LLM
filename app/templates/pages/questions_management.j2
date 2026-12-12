@@ -334,8 +334,7 @@
         align-items: flex-start;
     }
 
-    .content-area.sessions-open > .header,
-    .content-area.sessions-open > .header-actions {
+    .content-area.sessions-open > .header {
         flex-basis: 100%;
     }
 
@@ -621,7 +620,21 @@
         background: #f0f7ff;
     }
 
-    /* Bouton de gestion des sessions */
+    /* Bouton de gestion des sessions : intégré à droite du titre de l'en-tête */
+    .header-main-with-actions {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 15px;
+        text-align: left;
+        flex-wrap: wrap;
+    }
+
+    .header-main-with-actions .header-text {
+        flex: 1;
+        min-width: 200px;
+    }
+
     .header-actions {
         margin-left: auto;
     }
@@ -633,6 +646,32 @@
 
     .btn-manage-sessions:hover {
         background: #5a6268;
+    }
+
+    /* Bannière indiquant qu'une session est en cours d'édition */
+    .session-editing-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 15px;
+        flex-wrap: wrap;
+        background: #fff8e6;
+        border: 1px solid #f0d98c;
+        border-left: 4px solid #e9b949;
+        border-radius: 8px;
+        padding: 12px 15px;
+        margin-bottom: 20px;
+        font-size: 14px;
+        color: #6b4e00;
+    }
+
+    .session-editing-banner .btn {
+        flex: 0 0 auto;
+    }
+
+    /* En disposition deux colonnes (panneau ouvert), la bannière reste en pleine largeur */
+    .content-area.sessions-open .session-editing-banner {
+        flex: 1 1 100%;
     }
 
     .natural-search-container {
@@ -676,6 +715,22 @@
     }
 
     /* Bloc de génération automatique de propositions de questions (agent) */
+    .session-gen-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    .session-gen-toggle {
+        flex: 0 0 auto;
+    }
+
+    .session-gen-block.collapsed .session-gen-content {
+        display: none;
+    }
+
     .session-gen-block {
         border: 1px solid #e0e0e0;
         border-radius: 8px;
@@ -1149,19 +1204,19 @@
     </div>
 
     <div class="content-area">
-        {{ header(
-            title='Gestion des Questions/Réponses',
-            subtitle='Sélectionnez un document pour visualiser ses questions générées',
-            title_icon='📝',
-            page='questions_management.html',
-            page_dir='root',
-            show_admin=true
-        ) }}
-
-        <div class="header-actions">
-            <button id="manageSessionsBtn" class="btn btn-manage-sessions" style="display: none;" onclick="toggleSessionsPanel()">
-                ⚙️ Gestion des Sessions
-            </button>
+        <div class="header">
+            {{ header_nav.header_bar(page='questions_management.html', page_dir='root', show_admin=true) }}
+            <div class="header-main header-main-with-actions">
+                <div class="header-text">
+                    <h1>📝 Gestion des Questions/Réponses</h1>
+                    <p class="subtitle">Sélectionnez un document pour visualiser ses questions générées</p>
+                </div>
+                <div class="header-actions">
+                    <button id="manageSessionsBtn" class="btn btn-manage-sessions" style="display: none;" onclick="toggleSessionsPanel()">
+                        ⚙️ Gestion des Sessions
+                    </button>
+                </div>
+            </div>
         </div>
 
         <!-- Panneau intégré de gestion des sessions -->
@@ -1172,7 +1227,12 @@
             </div>
             <!-- Génération automatique de propositions de questions par l'agent -->
             <div class="session-gen-block" id="sessionGenBlock">
-                <h3>✨ Génération automatique de la session</h3>
+                <div class="session-gen-header">
+                    <h3>✨ Génération automatique de la session</h3>
+                    <button type="button" class="btn btn-secondary session-gen-toggle" id="sessionGenToggle"
+                        onclick="toggleSessionGenBlock()" aria-expanded="true" aria-controls="sessionGenContent">Réduire ▲</button>
+                </div>
+                <div class="session-gen-content" id="sessionGenContent">
                 <p class="session-gen-hint">
                     Décrivez ce que vous cherchez à présenter au visiteur durant cette session.
                     L'agent sélectionne en priorité des questions existantes, peut s'inspirer d'une
@@ -1211,6 +1271,7 @@
                             <button class="btn btn-primary" onclick="addSessionProposalsToSession()">➕ Ajouter les propositions retenues à la session</button>
                         </div>
                     </div>
+                </div>
                 </div>
             </div>
             <div class="sessions-list" id="sessionsList">
@@ -1257,6 +1318,12 @@
                     </p>
                 </div>
             </div>
+        </div>
+
+        <!-- Bannière affichée lorsqu'une session est en cours d'édition -->
+        <div class="session-editing-banner" id="sessionEditingBanner" style="display: none;">
+            <span id="sessionEditingBannerText"></span>
+            <button class="btn btn-secondary" onclick="cancelSessionEditing()">× Quitter l'édition</button>
         </div>
 
         <div class="questions-container">
