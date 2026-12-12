@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}Administration - Demandes de rôle{% endblock %}
+
+{% block head_scripts %}
+<link rel="stylesheet" href="{{ static_prefix }}admin/admin.css">
+{% endblock %}
+
+{% block styles %}
+<style>
+    .requests-table-wrapper { background: white; border: 1px solid #e0e0e0; border-radius: 8px; overflow-x: auto; margin-top: 20px; }
+    .requests-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .requests-table th { background: #f8f9fa; padding: 12px; text-align: left; font-size: 12px; text-transform: uppercase; color: #666; border-bottom: 2px solid #e0e0e0; white-space: nowrap; }
+    .requests-table td { padding: 12px; border-bottom: 1px solid #f0f0f0; vertical-align: top; }
+    .requests-table tr:hover td { background: #fafafa; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }
+    .badge-pending { background: #fff8e1; color: #b74420; }
+    .badge-approved { background: #d4edda; color: #155724; }
+    .badge-rejected { background: #f8d7da; color: #721c24; }
+    .message-cell { max-width: 280px; white-space: pre-wrap; word-break: break-word; }
+    .action-btn { border: none; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-weight: 600; font-size: 12px; margin-right: 6px; }
+    .approve-btn { background: #d4edda; color: #155724; }
+    .reject-btn { background: #f8d7da; color: #721c24; }
+    .reject-input { width: 100%; padding: 6px 10px; border: 1px solid #e0e0e0; border-radius: 6px; font-size: 12px; margin-top: 6px; box-sizing: border-box; }
+    .empty-state { text-align: center; color: #888; padding: 40px; font-size: 14px; }
+    .alert { padding: 12px 16px; border-radius: 6px; margin-bottom: 15px; font-size: 14px; }
+    .alert-success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+    .alert-error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="main_container">
+    <div class="sidebar">
+        <h3>Administration</h3>
+        <div class="stats-section">
+            <div class="stat-card">
+                <div class="label">Demandes en attente</div>
+                <div class="value" id="pendingCount">-</div>
+            </div>
+        </div>
+        <button class="refresh-btn" onclick="loadRoleRequests()">🔄 Rafraîchir</button>
+    </div>
+    <div class="content-area">
+        {{ header_centered(
+            title='🗂️ Administration - Demandes de rôle',
+            subtitle='Demandes des utilisateurs pour le rôle moderator (table user_role_change). Réservé aux global_admin.',
+            page='role_requests.html',
+            page_dir='admin',
+            include_profile=false
+        ) }}
+        <div class="alert alert-success" id="roleRequestsSuccess" style="display: none;"></div>
+        <div class="alert alert-error" id="roleRequestsError" style="display: none;"></div>
+
+        <div class="requests-table-wrapper">
+            <table class="requests-table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Utilisateur</th>
+                        <th>Rôle actuel</th>
+                        <th>Rôle demandé</th>
+                        <th>Message</th>
+                        <th>Statut</th>
+                        <th>Déposée le</th>
+                        <th>Traitée</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="roleRequestsBody">
+                    <tr><td colspan="9" class="empty-state">Aucune demande chargée.</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function showRoleRequestsAlert(kind, text) {
+        var el = document.getElementById(kind === 'success' ? 'roleRequestsSuccess' : 'roleRequestsError');
+        var other = document.getElementById(kind === 'success' ? 'roleRequestsError' : 'roleRequestsSuccess');
+        if (other) other.style.display = 'none';
+        if (!el) return;
+        el.textContent = text;
+        el.style.display = 'block';
+        if (kind === 'success') setTimeout(function () { el.style.display = 'none'; }, 5000);
+    }
+
+    function escapeHtml(text) {
+        var div = document.createElement('div');
+        div.textContent = text == null ? '' : String(text);
+        return div.innerHTML;
+    }
+
+    function loadRoleRequests() {
+        var body = document.getElementById('roleRequestsBody');
+        fetch('/api/role-requests', { credentials: 'same-origin' })
+            .then(function (resp) {
+                return resp.json().then(function (data) {
+                    if (!resp.ok) throw new Error(data.detail || 'Erreur lors du chargement des demandes.');
+                    return data;
+                });
+            })
+            .then(function (data) {
+                var requests = data.requests || [];
+                var pending = requests.filter(function (r) { return r.status === 'pending'; });
+                var countEl = document.getElementById('pendingCount');
+                if (countEl) countEl.textContent = String(pending.length);
+                if (!requests.length) {
+                    body.innerHTML = '<tr><td colspan="9" class="empty-state">Aucune demande.</td></tr>';
+                    return;
+                }
+                body.innerHTML = requests.map(function (r) {
+                    var statusBadge = '<span class="badge badge-' + r.status + '">' +
+                        (r.status === 'pending' ? 'En attente' : (r.status === 'approved' ? 'Approuvée' : 'Refusée')) + '</span>';
+                    var actions = '';
+                    if (r.status === 'pending') {
+                        actions = '<button class="action-btn approve-btn" onclick="approveRoleRequest(' + r.id + ')">✓ Approuver</button>' +
+                            '<button class="action-btn reject-btn" onclick="toggleRejectInput(' + r.id + ')">✗ Refuser</button>' +
+                            '<div id="rejectInput' + r.id + '" style="display: none;">' +
+                            '<input class="reject-input" id="rejectResponse' + r.id + '" placeholder="Réponse facultative..." />' +
+                            '<button class="action-btn reject-btn" style="margin-top: 6px;" onclick="rejectRoleRequest(' + r.id + ')">Confirmer le refus</button></div>';
+                    }
+                    return '<tr>' +
+                        '<td>#' + r.id + '</td>' +
+                        '<td>' + escapeHtml(r.username) + '<br><span style="color:#888;">' + escapeHtml(r.email) + '</span></td>' +
+                        '<td>' + escapeHtml(r.current_role) + '</td>' +
+                        '<td>' + escapeHtml(r.requested_role) + '</td>' +
+                        '<td class="message-cell">' + escapeHtml(r.message) + '</td>' +
+                        '<td>' + statusBadge + '</td>' +
+                        '<td>' + escapeHtml(r.created) + '</td>' +
+                        '<td>' + escapeHtml(r.handled) + (r.admin_response ? '<br><span style="color:#888;">' + escapeHtml(r.admin_response) + '</span>' : '') + '</td>' +
+                        '<td>' + actions + '</td>' +
+                        '</tr>';
+                }).join('');
+            })
+            .catch(function (err) {
+                showRoleRequestsAlert('error', err.message);
+                body.innerHTML = '<tr><td colspan="9" class="empty-state">Erreur de chargement.</td></tr>';
+            });
+    }
+
+    function approveRoleRequest(id) {
+        fetch('/api/role-requests/' + id + '/approve', {
+            method: 'POST',
+            credentials: 'same-origin'
+        })
+            .then(function (resp) {
+                return resp.json().then(function (data) {
+                    if (!resp.ok) throw new Error(data.detail || 'Erreur lors de l\\u2019approbation.');
+                    return data;
+                });
+            })
+            .then(function (data) {
+                showRoleRequestsAlert('success', 'Demande #' + id + ' approuvée : ' + data.username + ' est maintenant ' + data.requested_role + '.');
+                loadRoleRequests();
+            })
+            .catch(function (err) {
+                showRoleRequestsAlert('error', err.message);
+            });
+    }
+
+    function toggleRejectInput(id) {
+        var el = document.getElementById('rejectInput' + id);
+        if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
+    }
+
+    function rejectRoleRequest(id) {
+        var response = (document.getElementById('rejectResponse' + id) || {}).value || '';
+        fetch('/api/role-requests/' + id + '/reject', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ admin_response: response.trim() || null })
+        })
+            .then(function (resp) {
+                return resp.json().then(function (data) {
+                    if (!resp.ok) throw new Error(data.detail || 'Erreur lors du refus.');
+                    return data;
+                });
+            })
+            .then(function () {
+                showRoleRequestsAlert('success', 'Demande #' + id + ' refusée.');
+                loadRoleRequests();
+            })
+            .catch(function (err) {
+                showRoleRequestsAlert('error', err.message);
+            });
+    }
+
+    document.addEventListener('DOMContentLoaded', loadRoleRequests);
+</script>
+{% endblock %}

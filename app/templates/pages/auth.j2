@@ -253,6 +253,15 @@
                 <input type="password" id="regPassword" name="password" required minlength="6" autocomplete="new-password" />
             </div>
             {{ profile_info_fields(prefix='reg') }}
+            <div class="form-group">
+                <label class="checkbox-option" style="display: flex; align-items: center; gap: 8px;">
+                    <input type="checkbox" id="regRequestModeratorRole" name="request_moderator_role" />
+                    Demander le rôle « moderator » (accès aux outils de gestion de contenu : questions, éléments de connaissance, etc.)
+                </label>
+                <textarea id="regRoleRequestMessage" name="role_request_message" rows="3" maxlength="2000"
+                    placeholder="Message facultatif pour motiver votre demande (ex. : enseignant, besoin de préparer des supports...)"
+                    style="width: 100%; padding: 8px 10px; border: 1px solid #ddd; border-radius: 5px; font-family: inherit; margin-top: 8px; display: none;"></textarea>
+            </div>
 
             <div class="auth-message" id="registerMessage"></div>
             <button type="submit" class="btn" id="registerBtn">Créer le compte</button>
@@ -271,6 +280,16 @@
 
 {% block scripts %}
 <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        var checkbox = document.getElementById('regRequestModeratorRole');
+        var textarea = document.getElementById('regRoleRequestMessage');
+        if (checkbox && textarea) {
+            checkbox.addEventListener('change', function () {
+                textarea.style.display = checkbox.checked ? 'block' : 'none';
+            });
+        }
+    });
+
     function showTab(tab) {
         document.getElementById('loginForm').classList.toggle('active', tab === 'login');
         document.getElementById('registerForm').classList.toggle('active', tab === 'register');
@@ -332,7 +351,9 @@
                     gender: document.getElementById('regGender').value || null,
                     age_range: document.getElementById('regAgeRange').value || null,
                     academic_status: document.getElementById('regAcademicStatus').value || null,
-                    search_goals: searchGoals
+                    search_goals: searchGoals,
+                    request_moderator_role: document.getElementById('regRequestModeratorRole').checked,
+                    role_request_message: (document.getElementById('regRoleRequestMessage').value || '').trim() || null
                 })
             });
             const data = await response.json();

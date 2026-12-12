@@ -57,12 +57,14 @@ def _purge_expired_tokens() -> None:
         _ACTIVE_TOKENS.pop(t, None)
 
 
-VALID_ROLES = ("global_admin", "admin", "validator", "user", "guest", "expert")
+VALID_ROLES = ("global_admin", "moderator", "admin", "validator", "user", "guest", "expert")
 
 # Rôles autorisés à accéder aux pages d'administration et de gestion de
 # contenu (questions, éléments de connaissance, indexation, observations...).
-# "expert" joue le rôle de modérateur de contenu.
-ADMIN_ROLES = ("global_admin", "expert")
+# "expert" joue le rôle de modérateur de contenu. Le rôle "moderator"
+# s'obtient via une demande (table user_role_change), validî par un global_admin.
+# Les comptes global_admin sont créés manuellement en base.
+ADMIN_ROLES = ("global_admin", "expert", "moderator")
 
 # Rôle attribué à tout compte créé via l'inscription publique :
 # un simple utilisateur est enregistré comme "guest" (pas "user"),

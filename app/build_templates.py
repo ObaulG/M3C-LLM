@@ -41,6 +41,7 @@ PAGES = [
     ("admin/knowledge_items_generation.j2", "admin", "../"),
     ("admin/message_evaluator_admin.j2", "admin", "../"),
     ("admin/chatbot_admin.j2", "admin", "../"),
+    ("admin/role_requests.j2", "admin", "../"),
 ]
 
 

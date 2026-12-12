@@ -60,3 +60,22 @@ async def require_admin_role(request: Request) -> dict:
 
 
 AdminUserDep = Annotated[dict, Depends(require_admin_role)]
+
+
+async def require_global_admin(request: Request) -> dict:
+    """Dépendance FastAPI : limite l'accès au rôle global_admin uniquement.
+
+    Utilisé pour le traitement des demandes de changement de rôle
+    (table user_role_change) : seul un global_admin peut approuver ou refuser
+    l'attribution du rôle moderator.
+    """
+    user = await require_admin_role(request)
+    if (user.get("role") or "").strip().lower() != "global_admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès réservé au rôle global_admin.",
+        )
+    return user
+
+
+GlobalAdminUserDep = Annotated[dict, Depends(require_global_admin)]

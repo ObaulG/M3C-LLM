@@ -29,7 +29,8 @@
         'questions_generation.html',
         'knowledge_items_generation.html',
         'message_evaluator_admin.html',
-        'chatbot_admin.html'
+        'chatbot_admin.html',
+        'role_requests.html'
     ];
 
     function userCanSeeAdminPages(user) {

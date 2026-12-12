@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 import auth
+from database.database import get_db_connection
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
@@ -26,6 +27,15 @@ class AuthRegisterRequest(BaseModel):
     age_range: Optional[str] = None
     academic_status: Optional[str] = None
     search_goals: Optional[List[str]] = None
+    request_moderator_role: bool = Field(
+        default=False,
+        description="Demander le rôle moderator (accès aux pages de gestion de contenu)",
+    )
+    role_request_message: Optional[str] = Field(
+        default=None,
+        max_length=2000,
+        description="Message facultatif motivant la demande de rôle",
+    )
 
 
 class AuthLoginRequest(BaseModel):
@@ -89,6 +99,18 @@ async def register(request: AuthRegisterRequest):
             academic_status=request.academic_status,
             search_goals=request.search_goals,
         )
+        if request.request_moderator_role:
+            message = (request.role_request_message or "").strip() or None
+            async with await get_db_connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        INSERT INTO user_role_change (user_id, requested_role, message, status)
+                        VALUES (%s, 'moderator', %s, 'pending')
+                        """,
+                        (user["user_id"], message),
+                    )
+                    await conn.commit()
         response = JSONResponse(content=AuthResponse(user=AuthUserResponse(**user)).model_dump(mode="json"))
         _set_auth_cookie(response, token)
         return response
