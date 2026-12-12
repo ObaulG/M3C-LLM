@@ -30,7 +30,9 @@ from .generation_services import (
     get_question_generation_job,
     get_all_question_generation_jobs,
     process_question_generation_job,
-    get_latest_question_generation_job
+    get_latest_question_generation_job,
+    generate_questions_single_answer_for_chunk,
+    extract_answer_facts_in_memory,
 )
 from .compare_generation_services import (
     create_compare_generation_job,
@@ -393,6 +395,214 @@ async def save_question_manually(request: dict):
         
     except Exception as e:
         print(f"Erreur lors de la sauvegarde de la question: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erreur lors de la sauvegarde de la question: {str(e)}"
+        )
+
+
+# ============================================================================
+# GÉNÉRATION AVEC VALIDATION MANUELLE (PRÉVISUALISATION SANS ÉCRITURE EN BASE)
+# ============================================================================
+
+class PreviewAnswerFact(BaseModel):
+    """Un fait (affirmation) d'une réponse générée, non encore enregistré en base"""
+    content: str = Field(..., description="Contenu de l'affirmation")
+    importance: str = Field("essential", description="Importance: essential ou optional")
+
+
+class PreviewAnswer(BaseModel):
+    """Une réponse générée avec ses faits, non encore enregistrée en base"""
+    content: str = Field(..., description="Contenu de la réponse")
+    facts: List[PreviewAnswerFact] = Field(default_factory=list, description="Faits de la réponse")
+
+
+class PreviewQuestion(BaseModel):
+    """Une question générée avec ses réponses, non encore enregistrée en base"""
+    question: str = Field(..., description="Texte de la question")
+    answers: List[PreviewAnswer] = Field(default_factory=list, description="Réponses de la question")
+
+
+class GeneratePreviewRequest(BaseModel):
+    """Requête de génération de questions pour un chunk, sans écriture en base"""
+    chunk_id: int = Field(..., description="ID du chunk sur lequel générer les questions")
+    num_questions: int = Field(3, description="Nombre de questions à générer", ge=1, le=10)
+    model_name: str = Field("mistral/mistral-small", description="Modèle LLM à utiliser")
+    user_prompt: Optional[str] = Field(None, description="Instructions personnalisées (optionnel)")
+    generate_facts: bool = Field(False, description="Extraire aussi les faits de chaque réponse")
+    facts_model_name: str = Field("mistral/mistral-medium", description="Modèle pour l'extraction des faits")
+
+
+class GeneratePreviewResponse(BaseModel):
+    """Questions générées, retournées pour édition avant sauvegarde"""
+    questions: List[PreviewQuestion] = Field(default_factory=list)
+    model_used: str = Field(..., description="Modèle LLM utilisé")
+    generation_time: float = Field(..., description="Temps de génération en secondes")
+
+
+@router.post(
+    "/generate-preview",
+    response_model=GeneratePreviewResponse,
+    summary="Génère des questions pour un chunk sans les enregistrer en base",
+    description="Génère des questions/réponses (et leurs faits si demandés) pour un chunk donné. "
+                "Aucune écriture en base de données : les questions sont retournées pour édition "
+                "et ne seront sauvegardées qu'après validation explicite via /save-draft."
+)
+async def generate_questions_preview(request: GeneratePreviewRequest):
+    """
+    Génère des questions pour un chunk sans aucune écriture en base de données.
+    """
+    import time
+
+    start_time = time.time()
+
+    try:
+        async with await get_db_connection() as conn:
+            chunk = await database.get_chunk_by_id(conn, str(request.chunk_id))
+
+        if not chunk or not chunk.get("content"):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Chunk {request.chunk_id} introuvable ou sans contenu"
+            )
+
+        qa_list, error = await generate_questions_single_answer_for_chunk(
+            chunk_content=chunk["content"],
+            chunk_id=str(request.chunk_id),
+            document_id=str(chunk.get("document_id", "")),
+            num_questions=request.num_questions,
+            model_name=request.model_name,
+            user_prompt=request.user_prompt
+        )
+
+        if error:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=error
+            )
+
+        questions = []
+        for qa in (getattr(qa_list, "QA_list", None) or []):
+            answer_content = qa.answer
+            facts = []
+            if request.generate_facts and answer_content:
+                extracted, facts_error = await extract_answer_facts_in_memory(
+                    answer_content=answer_content,
+                    facts_model_name=request.facts_model_name
+                )
+                if facts_error:
+                    print(f"Avertissement ({request.chunk_id}): {facts_error}")
+                facts = extracted
+            questions.append(PreviewQuestion(
+                question=qa.question,
+                answers=[PreviewAnswer(content=answer_content, facts=facts)]
+            ))
+
+        return GeneratePreviewResponse(
+            questions=questions,
+            model_used=request.model_name,
+            generation_time=time.time() - start_time
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Erreur lors de la génération preview: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erreur lors de la génération des questions: {str(e)}"
+        )
+
+
+class SaveDraftFact(BaseModel):
+    """Un fait à enregistrer pour une réponse d'une question validée"""
+    content: str = Field(..., description="Contenu de l'affirmation")
+    importance: str = Field("essential", description="Importance: essential ou optional")
+
+
+class SaveDraftAnswer(BaseModel):
+    """Une réponse à enregistrer pour une question validée"""
+    content: str = Field(..., description="Contenu de la réponse")
+    facts: List[SaveDraftFact] = Field(default_factory=list, description="Faits de la réponse")
+
+
+class SaveDraftRequest(BaseModel):
+    """Une question éditée et validée, prête à être enregistrée en base"""
+    question: str = Field(..., min_length=1, description="Texte de la question")
+    answers: List[SaveDraftAnswer] = Field(default_factory=list, description="Réponses de la question")
+    chunk_id: Optional[str] = Field(None, description="ID du chunk associé")
+    model: str = Field("local-generation", description="Modèle ayant généré la question")
+    difficulty_level: int = Field(3, description="Niveau de difficulté")
+
+
+@router.post(
+    "/save-draft",
+    summary="Sauvegarde une question éditée et validée",
+    description="Enregistre en base de données une question générée puis éditée/validée depuis la page "
+                "de génération : la question, ses réponses et les faits de chaque réponse."
+)
+async def save_question_draft(request: SaveDraftRequest):
+    """
+    Sauvegarde une question validée avec ses réponses et leurs faits.
+    """
+    from database.database import save_question_to_db, insert_answer_facts
+
+    try:
+        if not request.answers:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Au moins une réponse est requise"
+            )
+
+        chunk_id = str(request.chunk_id) if request.chunk_id else None
+        answer_contents = [answer.content for answer in request.answers]
+
+        async with await get_db_connection() as conn:
+            question_id = await save_question_to_db(
+                question=request.question,
+                answers=answer_contents,
+                chunk_id=chunk_id,
+                conn=conn,
+                model=request.model,
+                difficulty_level=request.difficulty_level
+            )
+
+            async with conn.cursor() as cur:
+                await cur.execute("""
+                    SELECT answer_id FROM text_question_answers
+                    WHERE question_id = %s
+                    ORDER BY answer_id ASC
+                """, (question_id,))
+                rows = await cur.fetchall()
+
+            answer_ids = [row[0] for row in rows]
+            facts_saved = 0
+            for index, answer in enumerate(request.answers):
+                if index >= len(answer_ids) or not answer.facts:
+                    continue
+                facts = [
+                    {
+                        "content": fact.content,
+                        "importance": fact.importance if fact.importance in ("essential", "optional") else "essential"
+                    }
+                    for fact in answer.facts
+                    if fact.content and fact.content.strip()
+                ]
+                if facts:
+                    await insert_answer_facts(answer_ids[index], facts, conn, model=request.model)
+                    facts_saved += len(facts)
+
+        return JSONResponse(content={
+            "success": True,
+            "question_id": question_id,
+            "facts_saved": facts_saved,
+            "message": "Question validée et sauvegardée avec succès"
+        })
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Erreur lors de la sauvegarde de la question validée: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la sauvegarde de la question: {str(e)}"

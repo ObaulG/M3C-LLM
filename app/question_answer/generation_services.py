@@ -378,6 +378,47 @@ def filter_chunks_by_page_range(
     return filtered
 
 
+async def extract_answer_facts_in_memory(
+    answer_content: str,
+    facts_model_name: str = "mistral/mistral-medium",
+    usage_sink: Optional[list] = None,
+) -> Tuple[List[Dict], Optional[str]]:
+    """
+    Extrait les affirmations (faits) d'une réponse en mémoire, sans écriture en base.
+
+    Args:
+        answer_content: Contenu de la réponse de référence
+        facts_model_name: Modèle pour l'extraction des faits (format <provider>/<model>)
+        usage_sink: Liste optionnelle où accumuler les métadonnées de consommation
+
+    Returns:
+        Tuple (faits, erreur) où faits est une liste de dicts {"content", "importance"}
+    """
+    from agents import fact_extractor
+    from agents.token_monitor import monitor_agent_call
+
+    try:
+        facts_agent = fact_extractor.get_answer_facts_agent(
+            model=facts_model_name.split("/")[-1]
+        )
+        facts_output, usage_info = monitor_agent_call(
+            facts_agent,
+            fact_extractor.FactExtractionInput(paragraph=answer_content)
+        )
+        if usage_sink is not None:
+            usage_sink.append(usage_info.to_metadata())
+        facts = [
+            {
+                "content": f.content,
+                "importance": f.importance if f.importance in ("essential", "optional") else "essential"
+            }
+            for f in facts_output.facts
+        ]
+        return facts, None
+    except Exception as e:
+        return [], f"Erreur extraction faits: {e}"
+
+
 async def save_qa_list_for_chunk(
     qa_items: List[Any],
     chunk_id: str,
