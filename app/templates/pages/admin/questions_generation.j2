@@ -630,7 +630,7 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    chunk_id: parseInt(chunkId),
+                    chunk_id: chunkId,
                     num_questions: numQuestions,
                     model_name: modelName,
                     user_prompt: userPrompt || null,

@@ -425,7 +425,7 @@ class PreviewQuestion(BaseModel):
 
 class GeneratePreviewRequest(BaseModel):
     """Requête de génération de questions pour un chunk, sans écriture en base"""
-    chunk_id: int = Field(..., description="ID du chunk sur lequel générer les questions")
+    chunk_id: str = Field(..., description="ID (UUID) du chunk sur lequel générer les questions")
     num_questions: int = Field(3, description="Nombre de questions à générer", ge=1, le=10)
     model_name: str = Field("mistral/mistral-small", description="Modèle LLM à utiliser")
     user_prompt: Optional[str] = Field(None, description="Instructions personnalisées (optionnel)")

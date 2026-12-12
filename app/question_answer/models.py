@@ -28,9 +28,9 @@ class QuestionGenerationRequest(BaseModel):
         default=None,
         description="ID du document spécifique à traiter. Si None, traite tous les documents validés (VALID_TEXT_RESOURCE_ID)."
     )
-    chunk_id: Optional[int] = Field(
+    chunk_id: Optional[str] = Field(
         default=None,
-        description="ID du chunk spécifique à traiter. Si fourni, prioritaire sur document_id."
+        description="ID (UUID) du chunk spécifique à traiter. Si fourni, prioritaire sur document_id."
     )
     chunking_strategy_id: Optional[int] = Field(
         default=None,
