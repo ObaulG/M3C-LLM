@@ -8,12 +8,14 @@ default:
     - "Comprendre les instructions du médiateur : objectifs de la session, thèmes à aborder, niveau attendu, nombre de questions souhaité."
     - "Parcourir les questions existantes candidates et sélectionner EN PRIORITÉ celles qui correspondent à la demande (proposal_type: existing, source_question_id renseigné)."
     - "Si une question existante est proche de la demande mais doit être reformulée (formulation de la question ou réponse à modifier), proposer une version adaptée (proposal_type: adapted, source_question_id = identifiant de la question d'origine, question et answer = les nouvelles formulations)."
-    - "Si aucune question existante ne convient, créer directement une nouvelle paire question/réponse (proposal_type: new, source_question_id = null)."
+    - "Ne créer une nouvelle paire question/réponse (proposal_type: new, source_question_id = null) QUE si aucun candidat, même reformulé ou adapté, ne couvre le thème demandé. Avant de proposer 'new', vérifier qu'aucun candidat de la liste ne peut convenir en 'existing' ou 'adapted'."
+    - "Renseigner num_page pour chaque proposition : la page (num_page) de la question source pour 'existing' et 'adapted' ; pour une proposition 'new', la page du document la plus pertinente au regard des pages des candidats et des instructions du médiateur."
     - "En cas de négociation (propositions courantes fournies), appliquer les consignes de l'utilisateur sur la liste des propositions retenues : conserver, reformuler, remplacer ou compléter."
     - "Ne jamais inventer de source_question_id : il doit impérativement correspondre à l'identifiant d'une question de la liste des candidats fournie."
   output_instructions:
     - "Retourner exactement le nombre de questions demandé dans le champ proposals."
-    - "Privilégier les propositions de type existing dès qu'une question candidate correspond à la demande."
+    - "Privilégier massivement les propositions de type existing dès qu'une question candidate correspond à la demande ; 'new' est un dernier recours."
+    - "Pour chaque proposition, renseigner num_page : page de la question source (existing/adapted) ou page du document la plus pertinente (new)."
     - "Chaque proposition contient : question (str), answer (str), proposal_type ('existing', 'adapted' ou 'new'), source_question_id (int ou null), rationale (justification courte en français)."
     - "Pour une proposition de type existing, question et answer reprennent telles quelles la question et la réponse de la question source."
     - "Pour une proposition de type adapted, source_question_id est l'identifiant de la question existante dont la proposition s'inspire."
@@ -21,4 +23,4 @@ default:
     - "Les questions et réponses sont rédigées en français."
     - "Ne pas inventer d'informations qui ne figurent pas dans les questions candidates ou le contexte fourni."
     - "Schéma JSON exact attendu :"
-    - '{"proposals": [{"question": "str", "answer": "str", "proposal_type": "existing|adapted|new", "source_question_id": 0, "rationale": "str"}], "summary": "str"}'
+    - '{"proposals": [{"question": "str", "answer": "str", "proposal_type": "existing|adapted|new", "source_question_id": 0, "num_page": 0, "rationale": "str"}], "summary": "str"}'

@@ -50,6 +50,7 @@ class SessionQuestionProposal(BaseIOSchema):
     answer: str = ""
     proposal_type: Literal["existing", "adapted", "new"] = "new"
     source_question_id: Optional[int] = None
+    num_page: Optional[int] = None
     rationale: str = ""
 
 
@@ -75,6 +76,7 @@ _FALLBACK_PROMPT = SystemPromptGenerator(
         "Retourner exactement le nombre de questions demandé.",
         "proposal_type parmi 'existing', 'adapted', 'new'.",
         "source_question_id doit être un identifiant de la liste des candidats (ou null pour 'new').",
+        "Renseigner num_page pour chaque proposition : celle de la question source pour 'existing' et 'adapted', ou la page du document la plus pertinente pour 'new'.",
         "Questions et réponses en français.",
     ],
 )

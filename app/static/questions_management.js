@@ -2780,6 +2780,11 @@ function renderSessionQuestions() {
                             oninput="updateSessionEditingProposal(${index}, 'content', this.value)">${escapeHtml(q.content)}</textarea>
                         <textarea rows="3" placeholder="Réponse de référence"
                             oninput="updateSessionEditingProposal(${index}, 'answer', this.value)">${escapeHtml(q.answer || '')}</textarea>
+                        <label>Page de rattachement
+                            <input type="number" min="1" style="width: 90px; display: inline-block;"
+                                value="${q.num_page ?? ''}" placeholder="auto"
+                                oninput="updateSessionEditingProposal(${index}, 'num_page', this.value === '' ? null : parseInt(this.value, 10))">
+                        </label>
                     </div>
                     <button class="remove-question-btn" onclick="removeSessionEditingProposal(${index}, event)">×</button>
                 </div>
@@ -2883,7 +2888,8 @@ async function saveSession() {
     const newQuestions = proposals.map(q => ({
         question: q.content,
         answer: q.answer || '',
-        source_question_id: q.source_question_id ?? null
+        source_question_id: q.source_question_id ?? null,
+        num_page: q.num_page ?? null
     }));
 
     try {
@@ -3251,6 +3257,15 @@ function renderSessionGenProposals() {
                 oninput="updateSessionProposalText(${index}, 'question', this.value)">${escapeHtml(p.question)}</textarea>
             <textarea class="form-input proposal-answer" rows="3" placeholder="Réponse de référence"
                 oninput="updateSessionProposalText(${index}, 'answer', this.value)">${escapeHtml(p.answer || '')}</textarea>
+            <div class="proposal-page">
+                ${p.proposal_type === 'existing'
+                    ? `<span class="question-page">[Page: ${p.num_page ?? 'N/A'}]</span>`
+                    : `<label>Page de rattachement
+                        <input type="number" min="1" class="form-input" style="width: 90px; display: inline-block;"
+                            value="${p.num_page ?? ''}" placeholder="auto"
+                            oninput="updateSessionProposalText(${index}, 'num_page', this.value === '' ? null : parseInt(this.value, 10))">
+                      </label>`}
+            </div>
             ${p.rationale ? `<div class="proposal-rationale">${escapeHtml(p.rationale)}</div>` : ''}
         </div>
     `).join('');
@@ -3388,6 +3403,7 @@ function addSessionProposalsToSession() {
                 is_proposal: true,
                 proposal_type: p.proposal_type || 'new',
                 source_question_id: p.source_question_id ?? null,
+                num_page: p.num_page ?? null,
                 content: p.question,
                 answer: p.answer || '',
                 rationale: p.rationale || '',

@@ -55,6 +55,7 @@ class NewQuestionProposal(BaseModel):
     question: str = Field(..., min_length=1, description="Formulation de la question proposée")
     answer: str = Field("", description="Réponse de référence proposée")
     source_question_id: Optional[int] = Field(None, description="Question existante dont la proposition s'inspire (type 'adapted')")
+    num_page: Optional[int] = Field(None, description="Page du chunk auquel rattacher la question (type 'adapted'/'new')")
 
 
 class QuestionSessionCreate(BaseModel):
@@ -104,6 +105,7 @@ class SessionQuestionProposalItem(BaseModel):
     answer: str = ""
     proposal_type: str = Field("new", description="existing | adapted | new")
     source_question_id: Optional[int] = None
+    num_page: Optional[int] = None
     rationale: Optional[str] = None
 
 
@@ -201,6 +203,7 @@ async def create_question_session_endpoint(
                 document_id=request.document_id,
                 created_by=created_by,
                 source_question_id=new_q.source_question_id,
+                num_page=new_q.num_page,
                 model=request.model or ""
             )
             question_ids.append(new_id)
@@ -296,6 +299,7 @@ async def update_question_session_endpoint(
                 document_id=session["document_id"],
                 created_by=user["user_id"],
                 source_question_id=new_q.source_question_id,
+                num_page=new_q.num_page,
                 model=request.model or ""
             )
             new_question_ids.append(new_id)
@@ -662,14 +666,17 @@ async def generate_session_question_proposals(
                 answer=cand.get("main_answer") or "",
                 proposal_type="existing",
                 source_question_id=src,
+                num_page=cand.get("num_page"),
                 rationale=p.rationale or "Question existante correspondant à la demande."
             ))
         else:
+            src_page = candidate_by_id[src].get("num_page") if src is not None else None
             proposals.append(SessionQuestionProposalItem(
                 question=p.question.strip(),
                 answer=(p.answer or "").strip(),
                 proposal_type=ptype,
                 source_question_id=src,
+                num_page=p.num_page if p.num_page is not None else src_page,
                 rationale=p.rationale or None,
             ))
 
