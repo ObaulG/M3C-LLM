@@ -39,7 +39,7 @@ import auth
 router = APIRouter(prefix="/api/question-sessions", tags=["Question Sessions"])
 
 # Rôles autorisés à éditer les sessions
-ALLOWED_ROLES = ["global_admin", "admin", "expert"]
+ALLOWED_ROLES = ["global_admin", "moderator"]
 
 
 # ============================================================================
@@ -155,7 +155,7 @@ async def get_current_user_with_roles(request: Request):
 async def verify_user_can_edit_sessions(user: dict = Depends(get_current_user_with_roles)):
     """
     Vérifie que l'utilisateur a le droit d'éditer les sessions.
-    Seuls les global_admin, admin et expert peuvent éditer.
+    Seuls les global_admin et moderator peuvent éditer.
     """
     role = (user.get("role") or "").strip().lower()
     if role not in ALLOWED_ROLES:

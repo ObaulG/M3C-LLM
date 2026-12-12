@@ -8,6 +8,7 @@ sur des réponses utilisateur et enregistrer les résultats avec évaluation man
 from typing import Optional
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import JSONResponse
+from dependencies import require_admin_role
 from dotenv import load_dotenv
 
 # Charger les variables d'environnement
@@ -26,7 +27,7 @@ from .message_evaluator_logger import log_message_evaluator_result, get_csv_file
 # Import pour accéder à la BDD
 from database.database import get_db_connection, get_question_by_id
 
-router = APIRouter(prefix="/api/admin/message-evaluator", tags=["Admin", "Message Evaluator"])
+router = APIRouter(prefix="/api/admin/message-evaluator", tags=["Admin", "Message Evaluator"], dependencies=[Depends(require_admin_role)])
 
 # Variable pour stocker l'agent (lazy initialization)
 _message_evaluator_agent = None

@@ -10,7 +10,8 @@ import time
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, status, Depends
+from dependencies import require_admin_role
 from pydantic import BaseModel, Field
 
 import database
@@ -147,7 +148,7 @@ class SetReferenceAnswerResponse(BaseModel):
     message: str = Field(..., description="Message de statut")
 
 
-@router.post("/api/questions/{question_id}/set-reference-answer", response_model=SetReferenceAnswerResponse, tags=["Questions"])
+@router.post("/api/questions/{question_id}/set-reference-answer", response_model=SetReferenceAnswerResponse, tags=["Questions"], dependencies=[Depends(require_admin_role)])
 async def set_reference_answer(question_id: int, request: SetReferenceAnswerRequest):
     """
     Déclare une réponse comme réponse de référence (is_correct = true) pour une question.
@@ -203,7 +204,7 @@ class UpdateQuestionResponse(BaseModel):
     question: Optional[Dict] = Field(None, description="Question mise à jour avec ses réponses")
 
 
-@router.get("/api/questions/{document_id}", response_model=QuestionsListResponse, tags=["Questions"])
+@router.get("/api/questions/{document_id}", response_model=QuestionsListResponse, tags=["Questions"], dependencies=[Depends(require_admin_role)])
 async def get_questions_for_document(
     document_id: str,
     include_answers: bool = True,
@@ -286,7 +287,7 @@ async def get_questions_for_document(
 # === ENDPOINT UPDATE QUESTION/ANSWERS ===
 
 
-@router.post("/api/questions/{question_id}/update", response_model=UpdateQuestionResponse, tags=["Questions"])
+@router.post("/api/questions/{question_id}/update", response_model=UpdateQuestionResponse, tags=["Questions"], dependencies=[Depends(require_admin_role)])
 async def update_question_and_answers(
     question_id: int,
     request: UpdateQuestionRequest
@@ -392,7 +393,7 @@ class QualityEvaluationResponse(BaseModel):
     csv_path: Optional[str] = Field(None, description="Chemin du fichier CSV mis à jour")
 
 
-@router.get("/api/questions/{question_id}/quality-evaluation-data", response_model=QualityEvaluationDataResponse, tags=["Questions"])
+@router.get("/api/questions/{question_id}/quality-evaluation-data", response_model=QualityEvaluationDataResponse, tags=["Questions"], dependencies=[Depends(require_admin_role)])
 async def get_quality_evaluation_data(question_id: int):
     """
     Récupère le texte de la question, le texte du chunk et la réponse générée
@@ -447,7 +448,7 @@ async def get_quality_evaluation_data(question_id: int):
         )
 
 
-@router.post("/api/questions/quality-evaluation/save", response_model=QualityEvaluationResponse, tags=["Questions"])
+@router.post("/api/questions/quality-evaluation/save", response_model=QualityEvaluationResponse, tags=["Questions"], dependencies=[Depends(require_admin_role)])
 async def save_quality_evaluation(request: QualityEvaluationRequest):
     """
     Enregistre une évaluation de qualité de question (critères notés de 1 à 3)
@@ -517,7 +518,7 @@ async def save_quality_evaluation(request: QualityEvaluationRequest):
 # ============================================================================
 
 
-@router.get("/api/admin/documents", tags=["Admin"])
+@router.get("/api/admin/documents", tags=["Admin"], dependencies=[Depends(require_admin_role)])
 async def get_admin_documents():
     """
     Récupère la liste des documents existants pour l'interface d'administration.
@@ -543,7 +544,7 @@ async def get_admin_documents():
         )
 
 
-@router.get("/api/admin/stats", tags=["Admin"])
+@router.get("/api/admin/stats", tags=["Admin"], dependencies=[Depends(require_admin_role)])
 async def get_admin_stats():
     """
     Récupère les statistiques d'indexation de l'application.

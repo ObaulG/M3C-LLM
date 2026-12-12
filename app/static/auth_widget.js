@@ -18,6 +18,53 @@
         } else { fn(); }
     }
 
+    // Rôles autorisés à voir les liens vers les pages d'administration
+    // (doit refléter auth.ADMIN_ROLES côté serveur).
+    var ADMIN_ROLES = ['global_admin', 'moderator'];
+
+    // Pages de gestion/administration visibles uniquement pour ADMIN_ROLES.
+    var ADMIN_NAV_PAGES = [
+        'questions_management.html',
+        'indexation.html',
+        'questions_generation.html',
+        'knowledge_items_generation.html',
+        'message_evaluator_admin.html',
+        'chatbot_admin.html'
+    ];
+
+    function userCanSeeAdminPages(user) {
+        return !!(user && ADMIN_ROLES.indexOf(String(user.role || '').toLowerCase()) !== -1);
+    }
+
+    function pageOfLink(link) {
+        var href = link.getAttribute('href') || '';
+        return href.split('?')[0].split('#')[0].split('/').pop() || 'index.html';
+    }
+
+    // Masque (ou réaffiche) les liens de navigation vers les pages admin
+    // selon le rôle, ainsi que les séparateurs devenus orphelins.
+    function updateNavAdminLinks(user) {
+        var canSee = userCanSeeAdminPages(user);
+        var containers = document.querySelectorAll('.nav-bar');
+        containers.forEach(function (bar) {
+            var children = Array.prototype.slice.call(bar.querySelectorAll('a.nav-link, .nav-separator'));
+            children.forEach(function (el) {
+                if (el.classList.contains('nav-separator')) return;
+                var page = pageOfLink(el);
+                if (ADMIN_NAV_PAGES.indexOf(page) === -1) return;
+                el.hidden = !canSee;
+            });
+            children.forEach(function (el) {
+                if (!el.classList.contains('nav-separator')) return;
+                var prev = el.previousElementSibling;
+                var next = el.nextElementSibling;
+                var prevHidden = !prev || prev.hidden || (prev.classList && prev.classList.contains('nav-link-disabled'));
+                var nextHidden = !next || next.hidden;
+                el.hidden = prevHidden || nextHidden;
+            });
+        });
+    }
+
     function showLoggedIn(user) {
         var form = document.getElementById('profileLoginForm');
         var loggedIn = document.getElementById('profileLoggedIn');
@@ -25,6 +72,7 @@
         if (form) form.style.display = 'none';
         if (loggedIn) loggedIn.style.display = 'flex';
         if (display) display.textContent = user.username || user.email || 'Utilisateur';
+        updateNavAdminLinks(user);
     }
 
     function showLoginForm() {
@@ -33,6 +81,7 @@
         if (form) form.style.display = 'flex';
         if (loggedIn) loggedIn.style.display = 'none';
         setNavLinksDisabled(true);
+        updateNavAdminLinks(null);
     }
 
     // Grise (ou réactive) les liens de navigation autres que Index / Connexion.

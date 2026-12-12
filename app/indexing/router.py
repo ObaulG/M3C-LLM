@@ -4,6 +4,7 @@ Router FastAPI pour la gestion des jobs d'indexation.
 from urllib import request
 
 from fastapi import APIRouter, HTTPException, status, Depends, Request
+from dependencies import require_admin_role
 from fastapi.responses import StreamingResponse
 from typing import Optional, List
 from datetime import datetime
@@ -36,7 +37,7 @@ from .services import process_pdf_indexing_job, split_text_into_chunks
 from database.database import insert_chunks, insert_chunk_embeddings_batch_qdrant
 from .sse_manager import sse_manager
 
-router = APIRouter(prefix="/api/admin/documents/index", tags=["Admin", "Indexation"])
+router = APIRouter(prefix="/api/admin/documents/index", tags=["Admin", "Indexation"], dependencies=[Depends(require_admin_role)])
 
 
 
