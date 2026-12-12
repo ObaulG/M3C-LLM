@@ -4443,6 +4443,7 @@ async def create_question_from_session_proposal(
     document_id: int = None,
     created_by: int = None,
     source_question_id: int = None,
+    num_page: int = None,
     model: str = "",
 ) -> int:
     """
@@ -4450,8 +4451,8 @@ async def create_question_from_session_proposal(
     par l'agent), avec sa réponse de référence, et l'indexe dans Qdrant.
 
     La question est reliée à un chunk afin d'apparaître dans la liste des questions
-    du document : celui de la question source si fournie, sinon le premier chunk
-    du document.
+    du document : celui de la question source si fournie, sinon un chunk de la page
+    demandée (num_page), sinon le premier chunk du document.
 
     Returns:
         int: L'identifiant de la question insérée (question_id).
@@ -4464,6 +4465,19 @@ async def create_question_from_session_proposal(
                 await cur.execute(
                     "SELECT chunk_id FROM text_question_chunks WHERE question_id = %s LIMIT 1",
                     (source_question_id,)
+                )
+                row = await cur.fetchone()
+                if row:
+                    chunk_id = row[0]
+            if chunk_id is None and document_id is not None and num_page is not None:
+                await cur.execute(
+                    """
+                    SELECT id FROM text_chunks
+                    WHERE document_id = %s AND num_page = %s
+                    ORDER BY position_in_page ASC
+                    LIMIT 1
+                    """,
+                    (document_id, num_page)
                 )
                 row = await cur.fetchone()
                 if row:
