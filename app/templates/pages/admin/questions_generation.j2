@@ -13,7 +13,7 @@
     .form-group.inline > input, .form-group.inline > select { width: auto; }
     .form-group.inline > .page-range-inputs { flex: 1; min-width: 200px; }
     .form-group.inline > .description { flex-basis: 100%; margin-top: 2px; }
-    #documentSelect { min-width: 300px; max-width: 500px; }
+    #documentSelect, #chunkSelect { width: 100%; max-width: 500px; }
     .input-group input:focus, .input-group select:focus { outline: none; border-color: #b74420; }
     .job-card { background: white; border: 1px solid #e0e0e0; border-radius: 8px; padding: 20px; margin-bottom: 15px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
     .job-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
@@ -37,10 +37,19 @@
     .document-item .doc-id { font-weight: 600; color: #333; }
     .document-item .doc-stats { font-size: 12px; color: #666; margin-top: 5px; }
     .document-item .doc-error { color: #dc3545; font-size: 12px; margin-top: 5px; }
-    .valid-documents-info { background: #e7f3ff; padding: 15px; border-radius: 8px; margin-bottom: 20px; border-left: 4px solid #2196F3; }
-    .valid-documents-info h4 { color: #1976D2; margin-bottom: 10px; }
-    .valid-documents-list { font-size: 13px; color: #555; line-height: 1.8; }
-    .valid-documents-list span { display: inline-block; margin: 2px 0; }
+    .sidebar h3 { color: #b74420; font-size: 16px; border-bottom: 2px solid #b74420; padding-bottom: 5px; margin-bottom: 15px; }
+    .sidebar .form-group { margin-bottom: 15px; }
+    .sidebar .form-group label { font-size: 13px; margin-bottom: 6px; }
+    .sidebar .form-group input[type="number"], .sidebar .form-group select, .sidebar .form-group textarea { width: 100%; padding: 8px 10px; border: 1px solid #e0e0e0; border-radius: 6px; font-size: 13px; box-sizing: border-box; }
+    .sidebar .form-group textarea { resize: vertical; }
+    .sidebar .page-range-inputs input { padding: 8px 10px; }
+    .sidebar .prompt-command-title { font-size: 12px; font-weight: 600; color: #555; margin-bottom: 6px; }
+    .sidebar .prompt-commands { gap: 6px; margin-bottom: 8px; }
+    .sidebar .prompt-command-chip { padding: 4px 10px; font-size: 12px; }
+    details.existing-questions > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; user-select: none; }
+    details.existing-questions > summary::-webkit-details-marker { display: none; }
+    details.existing-questions > summary::before { content: "▸"; font-size: 14px; color: #b74420; transition: transform 0.2s; display: inline-block; }
+    details.existing-questions[open] > summary::before { transform: rotate(90deg); }
     .chunk-content-display {
         background: #f8f9fa;
         border: 1px solid #e0e0e0;
@@ -186,20 +195,50 @@
 {% block body %}
 <div class="main_container">
     <div class="sidebar">
-        <h3>Administration</h3>
-        <div class="stats-section">
-            <div class="stat-card">
-                <div class="label">Documents validés</div>
-                <div class="value" id="validDocsCount">-</div>
+        <h3>Paramètres de Génération</h3>
+
+        <div class="form-group">
+            <label for="numQuestions">Questions par document</label>
+            <input type="number" id="numQuestions" value="3" min="1" max="10">
+        </div>
+
+        <div class="form-group">
+            <label for="numAnswersPerQuestion">Réponses par question</label>
+            <input type="number" id="numAnswersPerQuestion" value="1" min="1" max="10">
+        </div>
+
+        <div class="form-group">
+            <label for="modelSelect">Modèle LLM</label>
+            <select id="modelSelect"><option value="">Modèle par défaut (mistral-small)</option></select>
+        </div>
+
+        <div class="form-group">
+            <label>Plage de pages (optionnel)</label>
+            <div class="page-range-inputs" style="display: flex; gap: 10px;">
+                <input type="number" id="startPage" min="1" placeholder="Début" style="flex: 1;">
+                <input type="number" id="endPage" min="1" placeholder="Fin" style="flex: 1;">
             </div>
-            <div class="stat-card">
-                <div class="label">Jobs totaux</div>
-                <div class="value" id="totalJobsCount">-</div>
-            </div>
-            <div class="stat-card">
-                <div class="label">Dernier job</div>
-                <div class="value" id="lastJobStatus">-</div>
-            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="useBatch" style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-weight: 400; font-size: 13px;" title="Génération en masse, chunk par chunk : requêtes soumises en batch (asynchrone, jusqu'à 24h), facturées environ moitié prix.">
+                <input type="checkbox" id="useBatch" style="width: auto; margin: 2px 0 0;">
+                Utiliser l'API Batch de Mistral (≈ 50% moins cher)
+            </label>
+        </div>
+
+        <div class="form-group">
+            <label for="generateFacts" style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-weight: 400; font-size: 13px;" title="Décompose chaque réponse de référence générée en affirmations (faits essentiels et facultatifs), stockées dans text_answer_facts.">
+                <input type="checkbox" id="generateFacts" style="width: auto; margin: 2px 0 0;">
+                Générer aussi les faits des réponses
+            </label>
+        </div>
+
+        <div class="form-group">
+            <label for="userPrompt">Instructions personnalisées (optionnel)</label>
+            <div class="prompt-command-title">Commandes prédéfinies :</div>
+            <div class="prompt-commands" id="promptCommands"></div>
+            <textarea id="userPrompt" placeholder="Ex. : Génère des questions sur les personnages et leurs relations..."></textarea>
         </div>
     </div>
 
@@ -213,96 +252,27 @@
 
         <div class="admin-content">
             <h2 class="section-title">Génération de Questions sur Documents Validés</h2>
-            
-            <div class="valid-documents-info">
-                <h4>📋 Documents Validés (VALID_TEXT_RESOURCE_ID)</h4>
-                <div class="valid-documents-list" id="validDocumentsList">
-                    Chargement...
-                </div>
-            </div>
 
             <div class="form-section">
-                <h3>Paramètres de Génération</h3>
-                
-                <div class="form-group inline">
-                    <label for="numQuestions">Nombre de questions par document</label>
-                    <input type="number" id="numQuestions" value="3" min="1" max="10" placeholder="Nombre de questions">
-                    <div class="description">Nombre de questions Q/R à générer pour chaque document validé</div>
-                </div>
-
-                <div class="form-group inline">
-                    <label for="numAnswersPerQuestion">Nombre de réponses par question</label>
-                    <input type="number" id="numAnswersPerQuestion" value="1" min="1" max="10" placeholder="Nombre de réponses">
-                    <div class="description">Nombre de réponses à générer pour chaque question</div>
-                </div>
+                <h3>Document et Chunk</h3>
 
                 <div class="form-group">
-                    <label for="modelSelect">Modèle LLM</label>
-                    <select id="modelSelect"><option value="">Modèle par défaut (mistral-small)</option></select>
-                    <div class="description">Modèle à utiliser pour la génération des questions</div>
-                </div>
-
-                <div class="form-group">
-                    <label for="documentSelect">Document spécifique (optionnel)</label>
+                    <label for="documentSelect">Document (VALID_TEXT_RESOURCE_ID)</label>
                     <select id="documentSelect">
                         <option value="">Tous les documents validés</option>
                     </select>
-                    <div class="description">Sélectionnez un document spécifique ou laissez vide pour traiter tous les documents validés</div>
                 </div>
 
                 <div class="form-group">
-                    <label for="chunkSelect">Chunk spécifique (optionnel)</label>
+                    <label for="chunkSelect">Chunk (optionnel)</label>
                     <select id="chunkSelect" disabled>
                         <option value="">Sélectionnez un document d'abord</option>
                     </select>
-                    <div class="description">Sélectionnez un chunk spécifique ou laissez vide pour traiter tous les chunks du document</div>
                 </div>
 
-                <div class="form-group inline">
-                    <label>Plage de pages (optionnel)</label>
-                    <div class="page-range-inputs" style="display: flex; gap: 10px;">
-                        <input type="number" id="startPage" min="1" placeholder="Page de début" style="flex: 1;">
-                        <input type="number" id="endPage" min="1" placeholder="Page de fin" style="flex: 1;">
-                    </div>
-                    <div class="description">Permet d'exclure les pages de sommaire (page de début) et de fin de livre (page de fin) de la liste des chunks traités. Ignoré si un chunk spécifique est sélectionné.</div>
-                </div>
-
-                <div class="form-group">
-                    <label for="useBatch" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                        <input type="checkbox" id="useBatch" style="width: auto; margin: 0;">
-                        Utiliser l'API Batch de Mistral (≈ 50% moins cher)
-                    </label>
-                    <div class="description">Proposé uniquement pour la génération en masse, chunk par chunk. Les requêtes sont soumises en batch : le traitement est asynchrone et peut prendre jusqu'à 24h, mais facturé environ moitié prix.</div>
-                </div>
-
-                <div class="form-group">
-                    <label for="generateFacts" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                        <input type="checkbox" id="generateFacts" style="width: auto; margin: 0;">
-                        Générer aussi les faits des réponses
-                    </label>
-                    <div class="description">Décompose chaque réponse de référence générée en affirmations (faits essentiels et facultatifs), stockées dans text_answer_facts.</div>
-                </div>
-
-                <div class="form-group">
+                <div class="form-group" id="chunkContentSection" style="display: none;">
                     <label>Contenu du chunk sélectionné</label>
-                    <div id="chunkContentDisplay" class="chunk-content-display">
-                        Sélectionnez un chunk pour afficher son contenu...
-                    </div>
-                </div>
-
-                <div class="form-group">
-                    <label for="userPrompt">Instructions personnalisées (optionnel)</label>
-                    <div class="description">Adaptez la génération de questions/réponses au contenu du document. Ces instructions seront intégrées au prompt de l'agent de génération.</div>
-                    <div class="prompt-command-title">Commandes prédéfinies (cliquez pour insérer) :</div>
-                    <div class="prompt-commands" id="promptCommands"></div>
-                    <textarea id="userPrompt" placeholder="Ex. : Génère des questions sur les personnages et leurs relations, en évitant les questions de type dates ou chiffres..."></textarea>
-                </div>
-
-                <div class="results-section">
-                    <h3 class="section-title">Questions Existantes pour ce Chunk</h3>
-                    <div id="existingQuestionsContainer">
-                        <p style="text-align: center; color: #666; padding: 20px;">Aucun chunk sélectionné ou aucune question existante pour ce chunk.</p>
-                    </div>
+                    <div id="chunkContentDisplay" class="chunk-content-display"></div>
                 </div>
 
                 <button class="btn" onclick="startQuestionGeneration()" id="generateBtn">
@@ -312,6 +282,13 @@
                     🔄 Rafraîchir
                 </button>
             </div>
+
+            <details class="results-section existing-questions" id="existingQuestionsDetails">
+                <summary class="section-title" style="margin-bottom: 10px;">Questions Existantes pour ce Chunk (<span id="existingQuestionsCount">0</span>)</summary>
+                <div id="existingQuestionsContainer">
+                    <p style="text-align: center; color: #666; padding: 20px;">Aucun chunk sélectionné ou aucune question existante pour ce chunk.</p>
+                </div>
+            </details>
 
             <div class="results-section">
                 <h3 class="section-title">Questions Générées (En Attente de Validation)</h3>
@@ -478,17 +455,6 @@
                 return;
             }
             
-            document.getElementById('validDocsCount').textContent = data.count;
-            
-            const docsList = document.getElementById('validDocumentsList');
-            if (data.documents.length === 0) {
-                docsList.innerHTML = '<span>Aucun document validé</span>';
-            } else {
-                docsList.innerHTML = data.documents.map(doc => 
-                    `<span>• ${doc.title} (Resource: ${doc.resource_id}, Doc: ${doc.document_id})</span>`
-                ).join('');
-            }
-            
             const docSelect = document.getElementById('documentSelect');
             let selectOptions = '<option value="">Tous les documents validés</option>';
             
@@ -513,9 +479,19 @@
         }
     }
     
+    function setChunkContent(text) {
+        const section = document.getElementById('chunkContentSection');
+        const display = document.getElementById('chunkContentDisplay');
+        display.textContent = text || '';
+        section.style.display = text ? 'block' : 'none';
+    }
+
+    function setExistingQuestionsCount(count) {
+        document.getElementById('existingQuestionsCount').textContent = count;
+    }
+
     async function loadChunksForDocument(documentId) {
         const chunkSelect = document.getElementById('chunkSelect');
-        const chunkContentDisplay = document.getElementById('chunkContentDisplay');
         
         if (!documentId) {
             resetChunkSelector();
@@ -525,7 +501,7 @@
         try {
             chunkSelect.disabled = true;
             chunkSelect.innerHTML = '<option value="">Chargement des chunks...</option>';
-            chunkContentDisplay.textContent = 'Chargement des chunks...';
+            setChunkContent('Chargement des chunks...');
             
             const response = await fetch(`${DOCUMENTS_API}/${documentId}/chunks`);
             
@@ -550,7 +526,10 @@
                 
                 chunkSelect.innerHTML = options;
                 chunkSelect.disabled = false;
-                chunkContentDisplay.textContent = 'Sélectionnez un chunk pour afficher son contenu...';
+                setChunkContent('');
+                setExistingQuestionsCount(0);
+                document.getElementById('existingQuestionsContainer').innerHTML =
+                    '<p style="text-align: center; color: #666; padding: 20px;">Aucun chunk sélectionné ou aucune question existante pour ce chunk.</p>';
                 
                 chunkSelect.onchange = async function() {
                     const selectedOption = this.options[this.selectedIndex];
@@ -560,15 +539,12 @@
                     useBatchCheckbox.disabled = !!chunkId;
                     if (chunkId) useBatchCheckbox.checked = false;
                     
-                    if (content) {
-                        chunkContentDisplay.textContent = decodeURIComponent(content);
-                    } else {
-                        chunkContentDisplay.textContent = 'Sélectionnez un chunk pour afficher son contenu...';
-                    }
-                    
+                    setChunkContent(content ? decodeURIComponent(content) : '');
+
                     if (chunkId) {
                         await loadExistingQuestionsForChunk(chunkId);
                     } else {
+                        setExistingQuestionsCount(0);
                         document.getElementById('existingQuestionsContainer').innerHTML = 
                             '<p style="text-align: center; color: #666; padding: 20px;">Aucun chunk sélectionné ou aucune question existante pour ce chunk.</p>';
                     }
@@ -576,24 +552,26 @@
             } else {
                 chunkSelect.innerHTML = '<option value="">Aucun chunk disponible</option>';
                 chunkSelect.disabled = true;
-                chunkContentDisplay.textContent = 'Aucun chunk trouvé pour ce document.';
+                setChunkContent('Aucun chunk trouvé pour ce document.');
             }
             
         } catch (error) {
             console.error('Erreur lors du chargement des chunks:', error);
             chunkSelect.innerHTML = '<option value="">Erreur de chargement</option>';
             chunkSelect.disabled = true;
-            chunkContentDisplay.textContent = 'Erreur lors du chargement des chunks.';
+            setChunkContent('Erreur lors du chargement des chunks.');
         }
     }
     
     function resetChunkSelector() {
         const chunkSelect = document.getElementById('chunkSelect');
-        const chunkContentDisplay = document.getElementById('chunkContentDisplay');
         
         chunkSelect.innerHTML = '<option value="">Sélectionnez un document d\'abord</option>';
         chunkSelect.disabled = true;
-        chunkContentDisplay.textContent = 'Sélectionnez un document puis un chunk...';
+        setChunkContent('');
+        setExistingQuestionsCount(0);
+        document.getElementById('existingQuestionsContainer').innerHTML =
+            '<p style="text-align: center; color: #666; padding: 20px;">Aucun chunk sélectionné ou aucune question existante pour ce chunk.</p>';
         
         chunkSelect.onchange = null;
         const useBatchCheckbox = document.getElementById('useBatch');
@@ -711,8 +689,6 @@
             const jobsContainer = document.getElementById('jobsContainer');
 
             if (!currentJobId) {
-                document.getElementById('totalJobsCount').textContent = '0';
-                document.getElementById('lastJobStatus').textContent = 'Aucun';
                 jobsContainer.innerHTML =
                     '<p style="text-align: center; color: #666; padding: 40px;">Aucun job lancé depuis cette page. Lancez une nouvelle génération pour commencer.</p>';
                 updateLiveProgress(null);
@@ -725,8 +701,6 @@
             }
             const job = await response.json();
 
-            document.getElementById('totalJobsCount').textContent = '1';
-            document.getElementById('lastJobStatus').textContent = getStatusText(job.status);
             jobsContainer.innerHTML = renderJobCard(job);
             updateLiveProgress(job);
 
@@ -1289,6 +1263,8 @@
 
             const data = await response.json();
 
+            setExistingQuestionsCount(data.questions ? data.questions.length : 0);
+
             if (data.questions && data.questions.length > 0) {
                 renderExistingQuestions(data.questions, chunkId);
             } else {
@@ -1296,6 +1272,7 @@
             }
         } catch (error) {
             console.error('Erreur lors du chargement des questions existantes:', error);
+            setExistingQuestionsCount(0);
             container.innerHTML = '<p style="color: #dc3545; text-align: center; padding: 20px;">Erreur lors du chargement des questions existantes.</p>';
         }
     }
