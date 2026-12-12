@@ -20,7 +20,7 @@
 
     // Rôles autorisés à voir les liens vers les pages d'administration
     // (doit refléter auth.ADMIN_ROLES côté serveur).
-    var ADMIN_ROLES = ['global_admin', 'moderator'];
+    var ADMIN_ROLES = ['global_admin', 'expert'];
 
     // Pages de gestion/administration visibles uniquement pour ADMIN_ROLES.
     var ADMIN_NAV_PAGES = [

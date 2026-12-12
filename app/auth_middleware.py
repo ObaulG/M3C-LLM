@@ -18,7 +18,7 @@ INDEX_PAGE_PATH = "/static/index.html"
 PUBLIC_HTML_PAGES = ("index.html", "auth.html")
 
 # Pages d'administration et de gestion de contenu : réservées aux rôles
-# auth.ADMIN_ROLES (global_admin, moderator).
+# auth.ADMIN_ROLES (global_admin, expert).
 ADMIN_PAGE_PREFIXES = ("/admin", "/static/admin/")
 RESTRICTED_HTML_PAGES = ("questions_management.html",)
 PUBLIC_API_PREFIXES = ("/api/auth/",)
