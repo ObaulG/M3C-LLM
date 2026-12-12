@@ -42,7 +42,7 @@ def create_question_generation_job(
     model_name: str = "mistral-small-2603",
     document_id: Optional[int] = None,
     num_answers_per_question: int = 1,
-    chunk_id: Optional[int] = None,
+    chunk_id: Optional[str] = None,
     user_prompt: Optional[str] = None,
     start_page: Optional[int] = None,
     end_page: Optional[int] = None,
