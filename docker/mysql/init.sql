@@ -563,3 +563,22 @@ CREATE TABLE IF NOT EXISTS user_profile_info (
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Date de derniere modification',
     PRIMARY KEY (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Demandes de changement de role (role moderator), soumises depuis la page de
+-- profil et traitees par le global_admin (page admin/role_requests).
+-- Source : app/database/sql_tables_scripts/create_user_role_change.sql.
+-- Comme pour user_mistral_api_keys, les cles etrangeres vers user(id) sont
+-- omises, la table user n'etant pas creee ici (table externe geree ailleurs).
+CREATE TABLE IF NOT EXISTS user_role_change (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL COMMENT 'Identifiant de la table user (demandeur)',
+    requested_role VARCHAR(50) NOT NULL DEFAULT 'moderator' COMMENT 'Role demande (moderator)',
+    message TEXT NULL COMMENT 'Message laisse par l''utilisateur pour motiver sa demande',
+    status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending' COMMENT 'Etat de la demande',
+    admin_response TEXT NULL COMMENT 'Reponse du global_admin ayant traite la demande',
+    created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Date de la demande',
+    handled TIMESTAMP NULL DEFAULT NULL COMMENT 'Date de traitement de la demande',
+    handled_by INT NULL COMMENT 'Identifiant du global_admin ayant traite la demande',
+    INDEX idx_user_role_change_user (user_id),
+    INDEX idx_user_role_change_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
