@@ -5,8 +5,9 @@ Ce router fournit un endpoint pour tester l'agent message_evaluator_agent
 sur des réponses utilisateur et enregistrer les résultats avec évaluation manuelle.
 """
 
+import os
 from typing import Optional
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from dependencies import require_admin_role
 from dotenv import load_dotenv
@@ -147,7 +148,3 @@ async def get_csv_path_endpoint():
             "exists": os.path.exists(csv_path),
         }
     )
-
-
-# Fix import issue
-import os
