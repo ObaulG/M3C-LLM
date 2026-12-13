@@ -58,6 +58,11 @@ body {
     text-decoration-color: rgba(183, 68, 32, 0.5);
 }
 
+.nav-link[hidden],
+.nav-separator[hidden] {
+    display: none !important;
+}
+
 .nav-separator {
     color: #e8c9b6;
 }

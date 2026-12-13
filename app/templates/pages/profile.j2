@@ -657,6 +657,33 @@
                     </div>
                 </div>
             </section>
+
+            <section class="section" style="margin-bottom: 30px;" id="roleRequestSection">
+                <div class="section-header">
+                    <span class="icon">🔑</span>
+                    <h2>Rôle « moderator »</h2>
+                </div>
+
+                <div style="background: white; border: 1px solid #e0e0e0; border-radius: 8px; padding: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+                    <p style="color: #666; line-height: 1.6; margin-bottom: 15px;">
+                        Le rôle « moderator » donne accès aux outils de gestion de contenu
+                        (questions, éléments de connaissance, indexation...).
+                        Vous pouvez demander ce rôle ci-dessous ; un administrateur examinera votre demande.
+                    </p>
+                    <p style="font-size: 14px; color: #444; margin-bottom: 12px;">
+                        Rôle actuel : <strong id="currentRoleLabel">—</strong>
+                    </p>
+                    <div id="roleRequestStatus" style="margin-bottom: 15px; font-size: 14px;"></div>
+                    <div id="roleRequestForm" style="display: none; flex-direction: column; gap: 12px; max-width: 560px;">
+                        <textarea id="roleRequestMessage" rows="3" maxlength="2000"
+                            placeholder="Message facultatif pour motiver votre demande..."></textarea>
+                        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                            <button type="button" class="btn btn-primary" id="roleRequestBtn" onclick="submitRoleRequest()">📨 Demander le rôle moderator</button>
+                            <span id="roleRequestMessageStatus" style="padding: 8px 12px; border-radius: 6px; font-size: 14px; font-weight: 600; display: none;"></span>
+                        </div>
+                    </div>
+                </div>
+            </section>
             </div>
 
             <div class="profile-tab-content" id="tab-stats" role="tabpanel" style="display:none;">
@@ -1081,8 +1108,92 @@ function loadProfileInfo() {
             document.querySelectorAll('input[name="piSearchGoals"]').forEach(function (el) {
                 el.checked = goals.indexOf(el.value) !== -1;
             });
+            initRoleRequestSection(user);
         })
         .catch(function () {});
+}
+
+var ROLE_REQUEST_ADMIN_ROLES = ['global_admin', 'expert', 'moderator'];
+
+function showRoleRequestStatus(text, isError) {
+    var el = document.getElementById('roleRequestMessageStatus');
+    if (!el) return;
+    el.textContent = text;
+    el.style.display = 'inline-block';
+    el.style.background = isError ? '#fff0f0' : '#f0fff4';
+    el.style.color = isError ? '#b74420' : '#28a745';
+    el.style.border = '1px solid ' + (isError ? '#ffe0e0' : '#d4edda');
+}
+
+function initRoleRequestSection(user) {
+    var section = document.getElementById('roleRequestSection');
+    if (!section || !user) return;
+    var role = String(user.role || '').toLowerCase();
+    var roleLabel = document.getElementById('currentRoleLabel');
+    if (roleLabel) roleLabel.textContent = user.role || '—';
+    var statusEl = document.getElementById('roleRequestStatus');
+    var form = document.getElementById('roleRequestForm');
+    if (ROLE_REQUEST_ADMIN_ROLES.indexOf(role) !== -1) {
+        if (statusEl) statusEl.textContent = 'Votre compte dispose déjà des accès de gestion de contenu.';
+        if (form) form.style.display = 'none';
+        return;
+    }
+    fetch('/api/role-requests/me', { credentials: 'same-origin' })
+        .then(function (resp) { return resp.json(); })
+        .then(function (data) {
+            var requests = (data && data.requests) || [];
+            var pending = requests.filter(function (r) { return r.status === 'pending'; })[0];
+            if (pending) {
+                if (statusEl) statusEl.textContent = 'Demande en attente de validation (déposée le ' + (pending.created || '?') + ').';
+                if (form) form.style.display = 'none';
+                return;
+            }
+            var last = requests[0];
+            if (last && last.status === 'rejected') {
+                if (statusEl) statusEl.innerHTML = 'Votre précédente demande a été refusée' +
+                    (last.admin_response ? ' : « ' + last.admin_response + ' »' : '') +
+                    '. Vous pouvez en déposer une nouvelle.';
+            } else if (statusEl) {
+                statusEl.textContent = '';
+            }
+            if (form) form.style.display = 'flex';
+        })
+        .catch(function () {
+            if (form) form.style.display = 'flex';
+        });
+}
+
+function submitRoleRequest() {
+    var btn = document.getElementById('roleRequestBtn');
+    var message = (document.getElementById('roleRequestMessage').value || '').trim();
+    btn.disabled = true;
+    showRoleRequestStatus('', false);
+    fetch('/api/role-requests', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requested_role: 'moderator', message: message || null })
+    })
+        .then(function (resp) {
+            return resp.json().then(function (data) {
+                if (!resp.ok) throw new Error(data.detail || 'Erreur lors de l\u2019envoi de la demande.');
+                return data;
+            });
+        })
+        .then(function () {
+            showRoleRequestStatus('Demande envoyée. Un administrateur l\u2019examinera.', false);
+            initRoleRequestSection({ role: 'guest' });
+            var form = document.getElementById('roleRequestForm');
+            var statusEl = document.getElementById('roleRequestStatus');
+            if (form) form.style.display = 'none';
+            if (statusEl) statusEl.textContent = 'Demande en attente de validation.';
+        })
+        .catch(function (err) {
+            showRoleRequestStatus(err.message, true);
+        })
+        .finally(function () {
+            btn.disabled = false;
+        });
 }
 
 function showProfileInfoMessage(text, isError) {

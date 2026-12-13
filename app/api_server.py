@@ -101,6 +101,7 @@ from routers.mediation_admin import router as mediation_admin_router
 from profile.router import router as profile_router
 # Import du router de gestion des sessions de questions
 from routers.question_sessions import router as question_sessions_router
+from routers.role_requests import router as role_requests_router
 
 # Charger les variables d'environnement
 load_dotenv()
@@ -245,6 +246,7 @@ app.include_router(observations_admin_router)
 app.include_router(knowledge_declarations_router)
 app.include_router(sessions_router)
 app.include_router(question_sessions_router)
+app.include_router(role_requests_router)
 app.include_router(evaluations_router)
 app.include_router(question_answer_router)
 app.include_router(models_router)

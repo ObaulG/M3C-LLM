@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, HTTPException, status, Cookie, Depends
 from fastapi.responses import JSONResponse
+from dependencies import require_admin_role
 
 from .models import (
     QuestionGenerationRequest,
@@ -41,7 +42,7 @@ from .compare_generation_services import (
 )
 from database.database import VALID_TEXT_RESOURCE_ID, get_db_connection, get_questions_by_chunk_id
 
-router = APIRouter(prefix="/api/admin/questions", tags=["Admin", "Questions"])
+router = APIRouter(prefix="/api/admin/questions", tags=["Admin", "Questions"], dependencies=[Depends(require_admin_role)])
 
 
 @router.post(

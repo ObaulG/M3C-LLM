@@ -60,7 +60,7 @@ async def mediation_overview(
     if uid is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Non autorisé")
     user = await auth_module.get_user_by_id(uid)
-    if not user or user.get("role") not in ("admin", "global_admin"):
+    if not user or user.get("role") not in auth_module.ADMIN_ROLES:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Rôle admin requis")
 
     async with await get_db_connection() as conn:

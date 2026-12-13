@@ -15,6 +15,8 @@ Routes :
 from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import Depends
+from dependencies import require_admin_role
 from pydantic import BaseModel, Field
 
 from database.database import (
@@ -26,7 +28,7 @@ from database.database import (
     get_manual_observations,
 )
 
-router = APIRouter(prefix="/api/observations-admin", tags=["Observations Admin"])
+router = APIRouter(prefix="/api/observations-admin", tags=["Observations Admin"], dependencies=[Depends(require_admin_role)])
 
 ObservationType = Literal["declarative", "behavioral", "evaluative"]
 TargetType = Literal["knowledge", "theme", "entity", "chunk"]

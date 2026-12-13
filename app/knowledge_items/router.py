@@ -17,6 +17,8 @@ from typing import Optional, List
 
 import aiomysql
 from fastapi import APIRouter, HTTPException, status, Query
+from fastapi import Depends
+from dependencies import require_admin_role
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
@@ -84,7 +86,7 @@ from .models import (
 )
 
 
-router = APIRouter(prefix="/api/admin/knowledge-items", tags=["Admin", "Knowledge Items"])
+router = APIRouter(prefix="/api/admin/knowledge-items", tags=["Admin", "Knowledge Items"], dependencies=[Depends(require_admin_role)])
 
 
 # ----------------------------------------------------------------------------
