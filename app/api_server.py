@@ -323,6 +323,15 @@ async def initialize_database(app: FastAPI):
             while await cursor.nextset():
                 pass
         await conn.commit()
+    # Table des demandes de changement de rôle (user_role_change)
+    role_change_sql_path = Path("app/database/sql_tables_scripts/create_user_role_change.sql")
+    role_change_sql = role_change_sql_path.read_text(encoding="utf-8")
+    async with await get_db_connection() as conn:
+        async with conn.cursor() as cursor:
+            await cursor.execute(role_change_sql)
+            while await cursor.nextset():
+                pass
+        await conn.commit()
     logger.info("Tables vérifiées")
 # === ENDPOINTS ===
 @app.get("/", tags=["Root"])

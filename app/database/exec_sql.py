@@ -1,4 +1,5 @@
 import os
+import sys
 import asyncio
 from pathlib import Path
 
@@ -41,7 +42,11 @@ async def run_sql_file(filename: str) -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        sql_filename = sys.argv[1]
+    else:
+        sql_filename = "sql_tables_scripts/create_question_sessions.sql"
     try:
-        asyncio.run(run_sql_file("sql_tables_scripts/create_question_sessions.sql"))
+        asyncio.run(run_sql_file(sql_filename))
     except Exception as error:
         print(f"Erreur : {error}")
