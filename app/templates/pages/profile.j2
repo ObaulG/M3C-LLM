@@ -1135,7 +1135,7 @@ function initRoleRequestSection(user) {
     var form = document.getElementById('roleRequestForm');
     if (ROLE_REQUEST_ADMIN_ROLES.indexOf(role) !== -1) {
         if (statusEl) statusEl.textContent = 'Votre compte dispose déjà des accès de gestion de contenu.';
-        if (form) form.style.display = 'none';
+        if (form) form.remove();
         return;
     }
     fetch('/api/role-requests/me', { credentials: 'same-origin' })
@@ -1145,7 +1145,7 @@ function initRoleRequestSection(user) {
             var pending = requests.filter(function (r) { return r.status === 'pending'; })[0];
             if (pending) {
                 if (statusEl) statusEl.textContent = 'Demande en attente de validation (déposée le ' + (pending.created || '?') + ').';
-                if (form) form.style.display = 'none';
+                if (form) form.remove();
                 return;
             }
             var last = requests[0];
@@ -1182,10 +1182,9 @@ function submitRoleRequest() {
         })
         .then(function () {
             showRoleRequestStatus('Demande envoyée. Un administrateur l\u2019examinera.', false);
-            initRoleRequestSection({ role: 'guest' });
             var form = document.getElementById('roleRequestForm');
             var statusEl = document.getElementById('roleRequestStatus');
-            if (form) form.style.display = 'none';
+            if (form) form.remove();
             if (statusEl) statusEl.textContent = 'Demande en attente de validation.';
         })
         .catch(function (err) {
