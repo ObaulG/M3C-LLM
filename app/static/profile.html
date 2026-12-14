@@ -1065,6 +1065,9 @@
         });
     }
 
+    window.submitRoleRequest = submitRoleRequest;
+    window.saveProfileInfo = saveProfileInfo;
+
     document.addEventListener('DOMContentLoaded', function () { initTabs(); load(); loadProfileInfo(); });
     document.addEventListener('profile-widget-login', load);
 })();
