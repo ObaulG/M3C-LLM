@@ -752,11 +752,17 @@
         });
     }
 
+    function removeLoading() {
+        document.querySelectorAll('.profile-loading').forEach(function (el) { el.remove(); });
+    }
+
     function renderError(message) {
+        removeLoading();
         root().innerHTML = '<div class="profile-error">' + esc(message) + '</div>';
     }
 
     function renderLoginHint(message) {
+        removeLoading();
         root().innerHTML =
             '<div class="profile-login-hint">' + esc(message) +
             ' <a href="auth.html">Se connecter ou s\'inscrire</a></div>';
@@ -904,6 +910,7 @@
                 '<a href="/profile/api/' + encodeURIComponent(data.user_id) + '/export/csv" class="btn-export">📥 Exporter en CSV</a>' +
                 '</div>';
 
+        removeLoading();
         root().innerHTML = html;
     }
 
@@ -966,7 +973,7 @@
         var form = document.getElementById('roleRequestForm');
         if (ROLE_REQUEST_ADMIN_ROLES.indexOf(role) !== -1) {
             if (statusEl) statusEl.textContent = 'Votre compte dispose déjà des accès de gestion de contenu.';
-            if (form) form.style.display = 'none';
+            if (form) form.remove();
             return;
         }
         fetchJson('/api/role-requests/me').then(function (data) {
@@ -974,7 +981,7 @@
             var pending = requests.filter(function (r) { return r.status === 'pending'; })[0];
             if (pending) {
                 if (statusEl) statusEl.textContent = 'Demande en attente de validation (déposée le ' + (pending.created || '?') + ').';
-                if (form) form.style.display = 'none';
+                if (form) form.remove();
                 return;
             }
             var last = requests[0];
@@ -1010,7 +1017,7 @@
             showRoleRequestStatus('Demande envoyée. Un administrateur l\u2019examinera.', false);
             var form = document.getElementById('roleRequestForm');
             var statusEl = document.getElementById('roleRequestStatus');
-            if (form) form.style.display = 'none';
+            if (form) form.remove();
             if (statusEl) statusEl.textContent = 'Demande en attente de validation.';
         }).catch(function (err) {
             showRoleRequestStatus((err && err.message) || 'Erreur lors de l\u2019envoi de la demande.', true);
