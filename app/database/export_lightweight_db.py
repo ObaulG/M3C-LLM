@@ -1,0 +1,256 @@
+"""
+Export léger de la base M3C pour un hébergement allégé.
+
+Crée une copie complète de la base source (schéma + données de toutes les
+tables) dans une base dédiée (par défaut `<DB_NAME>_light`), à une exception
+près : la table `value` est filtrée pour ne conserver que les entrées dont le
+`resource_id` correspond à un document possédant au moins une question
+(`text_questions.resource_id`) ou au moins un texte indexé pour le RAG
+(une entrée dans `text_documents`, dont `source_id` est le resource_id
+sous forme de chaîne).
+
+La copie est réalisée intégralement en SQL (CREATE TABLE + INSERT ... SELECT
+entre bases sur le même serveur) : aucune donnée ne transite par Python.
+
+Un dump portable (.sql) de la base allégée peut être produit en option via
+mysqldump (`--dump`), pour un chargement sur un autre serveur.
+
+Usage :
+    python -m app.database.export_lightweight_db
+    python -m app.database.export_lightweight_db --light-db m3c_light --dump backups/m3c_light.sql
+    python -m app.database.export_lightweight_db --force   # réécrase une base allégée existante
+
+Configuration (variables d'environnement, identiques à app/database/database.py) :
+    DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD
+"""
+
+import argparse
+import asyncio
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import List, Optional
+
+import aiomysql
+
+DB_CONFIG = {
+    "host": os.getenv("DB_HOST", "localhost"),
+    "port": int(os.getenv("DB_PORT", "3306")),
+    "user": os.getenv("DB_USER", "OBL"),
+    "password": os.getenv("DB_PASSWORD", "azerty"),
+    "charset": "utf8mb4",
+}
+
+VALUE_TABLE = "value"
+RAG_TABLE = "text_documents"
+QUESTION_TABLE = "text_questions"
+QUESTION_CHUNK_TABLE = "text_question_chunks"
+CHUNK_TABLE = "text_chunks"
+
+
+def _q(db: str, table: str) -> str:
+    return f"`{db}`.`{table}`"
+
+
+async def _fetch_all(conn, query: str, args=()) -> List[tuple]:
+    async with conn.cursor() as cur:
+        await cur.execute(query, args)
+        return await cur.fetchall()
+
+
+async def _table_exists(conn, db: str, table: str) -> bool:
+    rows = await _fetch_all(
+        conn,
+        "SELECT 1 FROM information_schema.TABLES "
+        "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND TABLE_TYPE = 'BASE TABLE'",
+        (db, table),
+    )
+    return bool(rows)
+
+
+async def _columns(conn, db: str, table: str) -> set:
+    rows = await _fetch_all(
+        conn,
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s",
+        (db, table),
+    )
+    return {row[0] for row in rows}
+
+
+async def _list_tables(conn, db: str) -> List[str]:
+    rows = await _fetch_all(
+        conn,
+        "SELECT TABLE_NAME FROM information_schema.TABLES "
+        "WHERE TABLE_SCHEMA = %s AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
+        (db,),
+    )
+    return [row[0] for row in rows]
+
+
+async def _db_charset(conn, db: str) -> tuple:
+    rows = await _fetch_all(
+        conn,
+        "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME "
+        "FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = %s",
+        (db,),
+    )
+    if not rows:
+        return "utf8mb4", "utf8mb4_unicode_ci"
+    return rows[0][0] or "utf8mb4", rows[0][1] or "utf8mb4_unicode_ci"
+
+
+async def _build_value_filter(conn, src_db: str) -> Optional[str]:
+    """
+    Construit la condition SQL de conservation des lignes de `value` :
+    le resource_id du document doit avoir au moins une entrée dans
+    `text_documents` (chunks RAG) ou au moins une question.
+    Retourne None si aucune table de filtre n'existe (on conserve tout).
+    """
+    conditions = []
+
+    if await _table_exists(conn, src_db, RAG_TABLE):
+        conditions.append(
+            f"EXISTS (SELECT 1 FROM {_q(src_db, RAG_TABLE)} td "
+            f"WHERE td.source_id = CAST(v.resource_id AS CHAR))"
+        )
+
+    if await _table_exists(conn, src_db, QUESTION_TABLE):
+        cols = await _columns(conn, src_db, QUESTION_TABLE)
+        if "resource_id" in cols:
+            conditions.append(
+                f"EXISTS (SELECT 1 FROM {_q(src_db, QUESTION_TABLE)} tq "
+                f"WHERE tq.resource_id = v.resource_id)"
+            )
+        elif all(await _table_exists(conn, src_db, t) for t in (QUESTION_CHUNK_TABLE, CHUNK_TABLE, RAG_TABLE)):
+            conditions.append(
+                f"EXISTS (SELECT 1 FROM {_q(src_db, QUESTION_CHUNK_TABLE)} tqc "
+                f"JOIN {_q(src_db, CHUNK_TABLE)} tc ON tc.id = tqc.chunk_id "
+                f"JOIN {_q(src_db, RAG_TABLE)} td ON td.id = tc.document_id "
+                f"WHERE td.source_id = CAST(v.resource_id AS CHAR))"
+            )
+
+    if not conditions:
+        return None
+    return " OR ".join(f"({c})" for c in conditions)
+
+
+async def export_lightweight(src_db: str, light_db: str, force: bool = False, dump_path: Optional[str] = None) -> None:
+    src_pool = await aiomysql.create_pool(**DB_CONFIG, db=src_db, autocommit=True)
+    try:
+        tables = await _list_tables(src_pool, src_db)
+        if not tables:
+            raise SystemExit(f"Aucune table trouvée dans la base source `{src_db}`.")
+        print(f"Base source `{src_db}` : {len(tables)} tables à copier.")
+
+        value_filter = None
+        if VALUE_TABLE in tables:
+            value_filter = await _build_value_filter(src_pool, src_db)
+            if value_filter is None:
+                print(f"Ni `{RAG_TABLE}` ni `{QUESTION_TABLE}` présents : table `{VALUE_TABLE}` copiée sans filtre.")
+            else:
+                print(f"Filtre appliqué sur `{VALUE_TABLE}` :\n  {value_filter}")
+        else:
+            print(f"Table `{VALUE_TABLE}` absente de la base source : copie standard.")
+
+        exists = await _fetch_all(
+            src_pool,
+            "SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = %s",
+            (light_db,),
+        )
+        if exists and not force:
+            raise SystemExit(
+                f"La base `{light_db}` existe déjà : rien n'a été modifié. "
+                f"Relancez avec --force pour la réécraser."
+            )
+
+        charset, collation = await _db_charset(src_pool, src_db)
+
+        async with src_pool.acquire() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("SET FOREIGN_KEY_CHECKS = 0")
+                await cur.execute(f"DROP DATABASE IF EXISTS `{light_db}`")
+                await cur.execute(
+                    f"CREATE DATABASE `{light_db}` CHARACTER SET {charset} COLLATE {collation}"
+                )
+
+        light_pool = await aiomysql.create_pool(**DB_CONFIG, db=light_db, autocommit=True)
+        try:
+            for table in tables:
+                async with src_pool.acquire() as src_conn:
+                    async with src_conn.cursor() as cur:
+                        await cur.execute(f"SHOW CREATE TABLE {_q(src_db, table)}")
+                        ddl = (await cur.fetchone())[1]
+                async with light_pool.acquire() as light_conn:
+                    async with light_conn.cursor() as cur:
+                        await cur.execute(ddl)
+                        if table == VALUE_TABLE and value_filter is not None:
+                            await cur.execute(
+                                f"INSERT INTO {_q(light_db, table)} "
+                                f"SELECT v.* FROM {_q(src_db, table)} v WHERE {value_filter}"
+                            )
+                        else:
+                            await cur.execute(
+                                f"INSERT INTO {_q(light_db, table)} SELECT * FROM {_q(src_db, table)}"
+                            )
+                print(f"  table `{table}` copiée.")
+
+            async with src_pool.acquire() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("SET FOREIGN_KEY_CHECKS = 1")
+
+            if VALUE_TABLE in tables:
+                total = await _fetch_all(src_pool, f"SELECT COUNT(*) FROM {_q(src_db, VALUE_TABLE)}")
+                kept = await _fetch_all(light_pool, f"SELECT COUNT(*) FROM {_q(light_db, VALUE_TABLE)}")
+                print(
+                    f"Table `{VALUE_TABLE}` : {kept[0][0]} lignes conservées sur {total[0][0]} "
+                    f"({total[0][0] - kept[0][0]} supprimées)."
+                )
+        finally:
+            light_pool.close()
+            await light_pool.wait_closed()
+
+        print(f"Base allégée `{light_db}` créée ({len(tables)} tables).")
+    finally:
+        src_pool.close()
+        await src_pool.wait_closed()
+
+    if dump_path:
+        _dump(light_db, dump_path)
+
+
+def _dump(light_db: str, dump_path: str) -> None:
+    mysqldump = shutil.which("mysqldump")
+    if not mysqldump:
+        print("mysqldump introuvable dans le PATH : dump .sql ignoré.")
+        return
+    Path(dump_path).parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, MYSQL_PWD=DB_CONFIG["password"])
+    cmd = [
+        mysqldump,
+        f"--host={DB_CONFIG['host']}",
+        f"--port={DB_CONFIG['port']}",
+        f"--user={DB_CONFIG['user']}",
+        "--default-character-set=utf8mb4",
+        "--databases",
+        light_db,
+    ]
+    with open(dump_path, "wb") as fh:
+        subprocess.run(cmd, stdout=fh, env=env, check=True)
+    print(f"Dump SQL écrit : {dump_path}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Export léger de la base M3C (table `value` filtrée).")
+    parser.add_argument("--source-db", default=os.getenv("DB_NAME", "m3c_database"), help="Base source (défaut : DB_NAME).")
+    parser.add_argument("--light-db", default=None, help="Base allégée cible (défaut : <source>_light).")
+    parser.add_argument("--dump", default=None, metavar="FICHIER.sql", help="Dump mysqldump optionnel de la base allégée.")
+    parser.add_argument("--force", action="store_true", help="Réécrase la base allégée si elle existe déjà.")
+    args = parser.parse_args()
+
+    light_db = args.light_db or f"{args.source_db}_light"
+    asyncio.run(export_lightweight(args.source_db, light_db, force=args.force, dump_path=args.dump))
+
+
+if __name__ == "__main__":
+    main()
