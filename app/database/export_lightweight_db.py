@@ -13,7 +13,9 @@ Crée une copie de la base source dans une base dédiée (par défaut
   redondante avec 214 = "extracted_text" sur les documents exploités) ;
 - la colonne `content` de `text_documents` (texte intégral recopié, jamais
   lu par le code) est supprimée de la copie ;
-- toutes les autres tables et les vues sont copiées telles quelles.
+- toutes les autres tables et les vues sont copiées telles quelles (les
+  vues faisant référence au schéma système `mysql.*` sont ignorées : elles
+  ne sont pas recreables sans privilèges sur `mysql.user`).
 
 La copie est réalisée intégralement en SQL (CREATE TABLE + INSERT ... SELECT
 entre bases sur le même serveur) : aucune donnée ne transite par Python.
@@ -100,13 +102,19 @@ async def _list_tables(conn, db: str) -> List[str]:
     return [row[0] for row in rows]
 
 
-async def _list_views(conn, db: str) -> List[str]:
+async def _list_views(conn, db: str) -> List[tuple]:
     rows = await _fetch_all(
         conn,
-        "SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA = %s ORDER BY TABLE_NAME",
+        "SELECT TABLE_NAME, VIEW_DEFINITION FROM information_schema.VIEWS "
+        "WHERE TABLE_SCHEMA = %s ORDER BY TABLE_NAME",
         (db,),
     )
-    return [row[0] for row in rows]
+    return [(row[0], row[1] or "") for row in rows]
+
+
+def _references_system_schema(view_definition: str) -> bool:
+    # information_schema normalise les vues en noms qualifiés `schema`.`table`
+    return "`mysql`." in view_definition
 
 
 async def _db_charset(conn, db: str) -> tuple:
@@ -231,16 +239,21 @@ async def export_lightweight(
                             )
                 print(f"  table `{table}` copiée.")
 
-            for view in views:
-                async with src_pool.acquire() as src_conn:
-                    async with src_conn.cursor() as cur:
-                        await cur.execute(f"SHOW CREATE VIEW {_q(src_db, view)}")
-                        ddl = (await cur.fetchone())[1]
+            copied_views = 0
+            for view, definition in views:
+                if _references_system_schema(definition):
+                    print(f"  vue `{view}` ignorée (référence une table système `mysql.*`).")
+                    continue
                 try:
+                    async with src_pool.acquire() as src_conn:
+                        async with src_conn.cursor() as cur:
+                            await cur.execute(f"SHOW CREATE VIEW {_q(src_db, view)}")
+                            ddl = (await cur.fetchone())[1]
                     async with light_pool.acquire() as light_conn:
                         async with light_conn.cursor() as cur:
                             await cur.execute(ddl)
                     print(f"  vue `{view}` copiée.")
+                    copied_views += 1
                 except Exception as e:
                     print(f"  vue `{view}` ignorée (dépendance indisponible) : {e}")
 
@@ -259,7 +272,7 @@ async def export_lightweight(
             light_pool.close()
             await light_pool.wait_closed()
 
-        print(f"Base allégée `{light_db}` créée ({len(tables)} tables, {len(views)} vues).")
+        print(f"Base allégée `{light_db}` créée ({len(tables)} tables, {copied_views} vues copiées sur {len(views)}).")
     finally:
         src_pool.close()
         await src_pool.wait_closed()
