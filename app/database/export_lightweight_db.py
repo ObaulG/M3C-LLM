@@ -312,6 +312,7 @@ def _dump(
             f"--port={DB_CONFIG['port']}",
             f"--user={DB_CONFIG['user']}",
             "--default-character-set=utf8mb4",
+            "--no-tablespaces",
             "--databases",
             light_db,
         ]
@@ -328,6 +329,7 @@ def _dump(
             f"--port={DB_CONFIG['port']}",
             f"--user={DB_CONFIG['user']}",
             "--default-character-set=utf8mb4",
+            "--no-tablespaces",
             "--databases",
             light_db,
         ]
