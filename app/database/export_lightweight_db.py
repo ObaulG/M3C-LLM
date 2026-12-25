@@ -134,7 +134,7 @@ async def _build_value_filter(conn, src_db: str, excluded_property_ids: Set[int]
     if await _table_exists(conn, src_db, RAG_TABLE):
         keep.append(
             f"EXISTS (SELECT 1 FROM {_q(src_db, RAG_TABLE)} td "
-            f"WHERE td.source_id = CAST(v.resource_id AS CHAR))"
+            f"WHERE CONVERT(td.source_id USING utf8mb4) = CONVERT(CAST(v.resource_id AS CHAR) USING utf8mb4))"
         )
     if excluded_property_ids:
         placeholders = ", ".join(str(pid) for pid in sorted(excluded_property_ids))
