@@ -7,12 +7,12 @@ Crée une copie de la base source dans une base dédiée (par défaut
 - les tables exclues (par défaut `fulltext_search`, `reference_metadata`,
   `log`, `job`) ne sont pas copiées ;
 - la table `value` est filtrée pour ne conserver que les entrées dont le
-  `resource_id` correspond à un document possédant au moins une question
-  (`text_questions.resource_id`) ou au moins un texte indexé pour le RAG
-  (une entrée dans `text_documents`, dont `source_id` est le resource_id
-  sous forme de chaîne), et dont le `property_id` n'est pas dans la liste
-  des propriétés exclues (par défaut 185 = "text", redondante avec
-  214 = "extracted_text" sur les documents exploités) ;
+  `resource_id` est présent dans `text_documents.source_id` (documents
+  effectivement indexés pour le RAG), et dont le `property_id` n'est pas
+  dans la liste des propriétés exclues (par défaut 185 = "text",
+  redondante avec 214 = "extracted_text" sur les documents exploités) ;
+- la colonne `content` de `text_documents` (texte intégral recopié, jamais
+  lu par le code) est supprimée de la copie ;
 - toutes les autres tables et les vues sont copiées telles quelles.
 
 La copie est réalisée intégralement en SQL (CREATE TABLE + INSERT ... SELECT
@@ -51,12 +51,10 @@ DB_CONFIG = {
 
 VALUE_TABLE = "value"
 RAG_TABLE = "text_documents"
-QUESTION_TABLE = "text_questions"
-QUESTION_CHUNK_TABLE = "text_question_chunks"
-CHUNK_TABLE = "text_chunks"
 
 DEFAULT_EXCLUDED_TABLES: Set[str] = {"fulltext_search", "reference_metadata", "log", "job"}
 DEFAULT_EXCLUDED_PROPERTY_IDS: Set[int] = {185}
+DEFAULT_RAG_DROP_COLUMNS: Set[str] = {"content"}
 
 
 def _q(db: str, table: str) -> str:
@@ -122,37 +120,18 @@ async def _db_charset(conn, db: str) -> tuple:
 async def _build_value_filter(conn, src_db: str, excluded_property_ids: Set[int]) -> Optional[str]:
     """
     Construit la condition SQL de conservation des lignes de `value` :
-    le resource_id du document doit avoir au moins une entrée dans
-    `text_documents` (chunks RAG) ou au moins une question, et le
-    `property_id` ne doit pas être exclu.
+    le resource_id doit être présent dans `text_documents.source_id`
+    (document indexé pour le RAG), et le `property_id` ne doit pas être
+    exclu.
     Retourne None si aucun filtre ne s'applique (on conserve tout).
     """
-    resource_conditions = []
+    keep = []
 
     if await _table_exists(conn, src_db, RAG_TABLE):
-        resource_conditions.append(
+        keep.append(
             f"EXISTS (SELECT 1 FROM {_q(src_db, RAG_TABLE)} td "
             f"WHERE td.source_id = CAST(v.resource_id AS CHAR))"
         )
-
-    if await _table_exists(conn, src_db, QUESTION_TABLE):
-        cols = await _columns(conn, src_db, QUESTION_TABLE)
-        if "resource_id" in cols:
-            resource_conditions.append(
-                f"EXISTS (SELECT 1 FROM {_q(src_db, QUESTION_TABLE)} tq "
-                f"WHERE tq.resource_id = v.resource_id)"
-            )
-        elif all(await _table_exists(conn, src_db, t) for t in (QUESTION_CHUNK_TABLE, CHUNK_TABLE, RAG_TABLE)):
-            resource_conditions.append(
-                f"EXISTS (SELECT 1 FROM {_q(src_db, QUESTION_CHUNK_TABLE)} tqc "
-                f"JOIN {_q(src_db, CHUNK_TABLE)} tc ON tc.id = tqc.chunk_id "
-                f"JOIN {_q(src_db, RAG_TABLE)} td ON td.id = tc.document_id "
-                f"WHERE td.source_id = CAST(v.resource_id AS CHAR))"
-            )
-
-    keep = []
-    if resource_conditions:
-        keep.append("(" + " OR ".join(resource_conditions) + ")")
     if excluded_property_ids:
         placeholders = ", ".join(str(pid) for pid in sorted(excluded_property_ids))
         keep.append(f"v.property_id NOT IN ({placeholders})")
@@ -169,6 +148,7 @@ async def export_lightweight(
     excluded_property_ids: Set[int],
     force: bool = False,
     dump_path: Optional[str] = None,
+    rag_drop_columns: Optional[Set[str]] = None,
 ) -> None:
     src_pool = await aiomysql.create_pool(**DB_CONFIG, db=src_db, autocommit=True)
     try:
@@ -213,6 +193,10 @@ async def export_lightweight(
 
         light_pool = await aiomysql.create_pool(**DB_CONFIG, db=light_db, autocommit=True)
         try:
+            rag_columns = await _columns(src_pool, src_db, RAG_TABLE) if RAG_TABLE in tables else set()
+            rag_drop_columns = (rag_drop_columns or set()) & rag_columns
+            if rag_drop_columns:
+                print(f"Colonnes supprimées de `{RAG_TABLE}` : {', '.join(sorted(rag_drop_columns))}.")
             for table in tables:
                 async with src_pool.acquire() as src_conn:
                     async with src_conn.cursor() as cur:
@@ -225,6 +209,17 @@ async def export_lightweight(
                             await cur.execute(
                                 f"INSERT INTO {_q(light_db, table)} "
                                 f"SELECT v.* FROM {_q(src_db, table)} v WHERE {value_filter}"
+                            )
+                        elif table == RAG_TABLE and rag_drop_columns:
+                            await cur.execute(
+                                f"ALTER TABLE {_q(light_db, table)} "
+                                + ", ".join(f"DROP COLUMN `{c}`" for c in sorted(rag_drop_columns))
+                            )
+                            kept_cols = [c for c in sorted(rag_columns) if c not in rag_drop_columns]
+                            col_list = ", ".join(f"`{c}`" for c in kept_cols)
+                            await cur.execute(
+                                f"INSERT INTO {_q(light_db, table)} ({col_list}) "
+                                f"SELECT {col_list} FROM {_q(src_db, table)}"
                             )
                         else:
                             await cur.execute(
@@ -317,12 +312,17 @@ def main() -> None:
         "--exclude-property-ids", default=None, metavar="185,999",
         help="property_id à exclure de `value` (défaut : 185 ; chaîne vide pour tout garder).",
     )
+    parser.add_argument(
+        "--keep-document-content", action="store_true",
+        help="Conserve la colonne `content` (texte intégral) de `text_documents` dans la copie.",
+    )
     args = parser.parse_args()
 
     excluded_tables = set() if args.keep_all_tables else set(DEFAULT_EXCLUDED_TABLES)
     if args.exclude_tables:
         excluded_tables |= {t.strip() for t in args.exclude_tables.split(",") if t.strip()}
     excluded_property_ids = _parse_id_list(args.exclude_property_ids, DEFAULT_EXCLUDED_PROPERTY_IDS)
+    rag_drop_columns = set() if args.keep_document_content else set(DEFAULT_RAG_DROP_COLUMNS)
 
     light_db = args.light_db or f"{args.source_db}_light"
     asyncio.run(
@@ -333,6 +333,7 @@ def main() -> None:
             excluded_property_ids=excluded_property_ids,
             force=args.force,
             dump_path=args.dump,
+            rag_drop_columns=rag_drop_columns,
         )
     )
 
