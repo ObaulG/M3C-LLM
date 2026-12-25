@@ -28,6 +28,7 @@ Usage :
     python -m app.database.export_lightweight_db --light-db m3c_light --dump backups/m3c_light.sql
     python -m app.database.export_lightweight_db --exclude-tables media --exclude-property-ids 185,999
     python -m app.database.export_lightweight_db --keep-all-tables --force
+    python -m app.database.export_lightweight_db --mysqldump-docker llmagents-mysql  # mysqldump via le conteneur MySQL
 
 Configuration (variables d'environnement, identiques à app/database/database.py) :
     DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD
@@ -156,6 +157,7 @@ async def export_lightweight(
     dump_path: Optional[str] = None,
     rag_drop_columns: Optional[Set[str]] = None,
     mysqldump_path: Optional[str] = None,
+    mysqldump_docker: Optional[str] = None,
 ) -> None:
     src_pool = await aiomysql.create_pool(**DB_CONFIG, db=src_db, autocommit=True)
     try:
@@ -273,7 +275,7 @@ async def export_lightweight(
         await src_pool.wait_closed()
 
     if dump_path:
-        _dump(light_db, dump_path, mysqldump_path)
+        _dump(light_db, dump_path, mysqldump_path, mysqldump_docker)
 
 
 def _find_mysqldump(explicit_path: Optional[str] = None) -> Optional[str]:
@@ -293,23 +295,43 @@ def _find_mysqldump(explicit_path: Optional[str] = None) -> Optional[str]:
     return None
 
 
-def _dump(light_db: str, dump_path: str, mysqldump_path: Optional[str] = None) -> None:
-    mysqldump = _find_mysqldump(mysqldump_path)
-    if not mysqldump:
-        print("mysqldump introuvable (ni dans le PATH ni dans les installations MySQL par défaut) : "
-              "dump .sql ignoré. Indiquez son chemin avec --mysqldump.")
-        return
+def _dump(
+    light_db: str,
+    dump_path: str,
+    mysqldump_path: Optional[str] = None,
+    mysqldump_docker: Optional[str] = None,
+) -> None:
     Path(dump_path).parent.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, MYSQL_PWD=DB_CONFIG["password"])
-    cmd = [
-        mysqldump,
-        f"--host={DB_CONFIG['host']}",
-        f"--port={DB_CONFIG['port']}",
-        f"--user={DB_CONFIG['user']}",
-        "--default-character-set=utf8mb4",
-        "--databases",
-        light_db,
-    ]
+    if mysqldump_docker:
+        # mysqldump existe dans le conteneur MySQL, pas sur le poste client :
+        # on l'exécute via `docker exec` (connexion en 127.0.0.1 dans le conteneur)
+        cmd = [
+            "docker", "exec", "-e", f"MYSQL_PWD={DB_CONFIG['password']}",
+            mysqldump_docker, "mysqldump",
+            "--host=127.0.0.1",
+            f"--port={DB_CONFIG['port']}",
+            f"--user={DB_CONFIG['user']}",
+            "--default-character-set=utf8mb4",
+            "--databases",
+            light_db,
+        ]
+        env = dict(os.environ)
+    else:
+        mysqldump = _find_mysqldump(mysqldump_path)
+        if not mysqldump:
+            print("mysqldump introuvable (ni dans le PATH ni dans les installations MySQL par défaut) : "
+                  "dump .sql ignoré. Indiquez son chemin avec --mysqldump ou un conteneur avec --mysqldump-docker.")
+            return
+        cmd = [
+            mysqldump,
+            f"--host={DB_CONFIG['host']}",
+            f"--port={DB_CONFIG['port']}",
+            f"--user={DB_CONFIG['user']}",
+            "--default-character-set=utf8mb4",
+            "--databases",
+            light_db,
+        ]
+        env = dict(os.environ, MYSQL_PWD=DB_CONFIG["password"])
     with open(dump_path, "wb") as fh:
         subprocess.run(cmd, stdout=fh, env=env, check=True)
     print(f"Dump SQL écrit : {dump_path}")
@@ -331,6 +353,7 @@ def main() -> None:
     parser.add_argument("--dump", default=None, metavar="FICHIER.sql", help="Dump mysqldump de la base allégée (défaut : <light_db>.sql).")
     parser.add_argument("--no-dump", action="store_true", help="Ne produit pas de dump .sql de la base allégée.")
     parser.add_argument("--mysqldump", default=None, metavar="CHEMIN", help="Chemin de l'exécutable mysqldump (défaut : PATH, puis installations MySQL par défaut sur Windows).")
+    parser.add_argument("--mysqldump-docker", default=None, metavar="CONTENEUR", help="Nom du conteneur MySQL : mysqldump est exécuté via docker exec (ex. llmagents-mysql).")
     parser.add_argument("--force", action="store_true", help="Réécrase la base allégée si elle existe déjà.")
     parser.add_argument(
         "--keep-all-tables", action="store_true",
@@ -368,6 +391,7 @@ def main() -> None:
             dump_path=dump_path,
             rag_drop_columns=rag_drop_columns,
             mysqldump_path=args.mysqldump,
+            mysqldump_docker=args.mysqldump_docker,
         )
     )
 
