@@ -62,6 +62,10 @@ def _q(db: str, table: str) -> str:
 
 
 async def _fetch_all(conn, query: str, args=()) -> List[tuple]:
+    if hasattr(conn, "acquire"):
+        # aiomysql Pool : acquérir une connexion du pool
+        async with conn.acquire() as acquired:
+            return await _fetch_all(acquired, query, args)
     async with conn.cursor() as cur:
         await cur.execute(query, args)
         return await cur.fetchall()
