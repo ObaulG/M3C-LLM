@@ -208,6 +208,10 @@ async def export_lightweight(
                         ddl = (await cur.fetchone())[1]
                 async with light_pool.acquire() as light_conn:
                     async with light_conn.cursor() as cur:
+                        # FOREIGN_KEY_CHECKS est scoped à la session : le désactiver
+                        # sur chaque connexion du pool cible, sinon la création d'une
+                        # table avec FK vers une table copiée plus tard échoue (erreur 1824)
+                        await cur.execute("SET FOREIGN_KEY_CHECKS = 0")
                         await cur.execute(ddl)
                         if table == VALUE_TABLE and value_filter is not None:
                             await cur.execute(
@@ -239,12 +243,13 @@ async def export_lightweight(
                 try:
                     async with light_pool.acquire() as light_conn:
                         async with light_conn.cursor() as cur:
+                            await cur.execute("SET FOREIGN_KEY_CHECKS = 0")
                             await cur.execute(ddl)
                     print(f"  vue `{view}` copiée.")
                 except Exception as e:
                     print(f"  vue `{view}` ignorée (dépendance indisponible) : {e}")
 
-            async with src_pool.acquire() as conn:
+            async with light_pool.acquire() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("SET FOREIGN_KEY_CHECKS = 1")
 
