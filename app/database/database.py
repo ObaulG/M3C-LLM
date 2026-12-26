@@ -28,10 +28,22 @@ DB_CONFIG = {
 }
 
 # Configuration Qdrant (via variables d'environnement)
-QDRANT_CONFIG = {
-    "host": os.getenv("QDRANT_HOST", "localhost"),
-    "port": int(os.getenv("QDRANT_PORT", "6333")),
-}
+# Deux modes :
+#   - host/port : Qdrant auto-hébergé (ex: localhost:6333)
+#   - url + api_key : Qdrant Cloud (ex: https://xxx.cloud.qdrant.io)
+QDRANT_CONFIG = {}
+_qdrant_url = os.getenv("QDRANT_URL")
+if _qdrant_url:
+    QDRANT_CONFIG["url"] = _qdrant_url
+    _qdrant_api_key = os.getenv("QDRANT_API_KEY")
+    if _qdrant_api_key:
+        QDRANT_CONFIG["api_key"] = _qdrant_api_key
+else:
+    QDRANT_CONFIG["host"] = os.getenv("QDRANT_HOST", "localhost")
+    QDRANT_CONFIG["port"] = int(os.getenv("QDRANT_PORT", "6333"))
+    _qdrant_api_key = os.getenv("QDRANT_API_KEY")
+    if _qdrant_api_key:
+        QDRANT_CONFIG["api_key"] = _qdrant_api_key
 
 # Client Qdrant (synchrone, compatible avec async via threads)
 qdrant_client = QdrantClient(**QDRANT_CONFIG)
@@ -159,6 +171,9 @@ async def _get_db_pool():
 
 
 async def get_db_connection():
+    if os.getenv("DB_BACKEND", "mysql").lower() == "postgres":
+        from database import postgres as _pg
+        return await _pg.get_db_connection()
     pool = await _get_db_pool()
     conn = await pool.acquire()
     return _PooledConnection(conn, pool)

@@ -4,11 +4,20 @@ import os
 
 from qdrant_client import QdrantClient
 
-# Configuration Qdrant
-QDRANT_CONFIG = {
-    "host": os.getenv("QDRANT_HOST", "localhost"),
-    "port": int(os.getenv("QDRANT_PORT", "6333")),
-}
+# Configuration Qdrant (supporte host/port ou url+api_key pour Qdrant Cloud)
+QDRANT_CONFIG = {}
+_qdrant_url = os.getenv("QDRANT_URL")
+if _qdrant_url:
+    QDRANT_CONFIG["url"] = _qdrant_url
+    _api_key = os.getenv("QDRANT_API_KEY")
+    if _api_key:
+        QDRANT_CONFIG["api_key"] = _api_key
+else:
+    QDRANT_CONFIG["host"] = os.getenv("QDRANT_HOST", "localhost")
+    QDRANT_CONFIG["port"] = int(os.getenv("QDRANT_PORT", "6333"))
+    _api_key = os.getenv("QDRANT_API_KEY")
+    if _api_key:
+        QDRANT_CONFIG["api_key"] = _api_key
 
 # Champs à inspecter
 FIELDS_TO_CHECK = ["document_id"]
@@ -36,7 +45,7 @@ def main():
     parser.add_argument("--batch-size", type=int, default=256)
     args = parser.parse_args()
 
-    client = QdrantClient(host=QDRANT_CONFIG["host"], port=QDRANT_CONFIG["port"])
+    client = QdrantClient(**QDRANT_CONFIG)
 
     total_points = 0
     anomalies = []

@@ -20,7 +20,7 @@ Usage :
 
 Configuration : variables d'environnement (cf. .env.example)
     DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD
-    QDRANT_HOST, QDRANT_PORT
+    QDRANT_HOST, QDRANT_PORT, QDRANT_URL, QDRANT_API_KEY
 
 Sortie :
     <output-dir>/mysql_data_<timestamp>.sql
@@ -59,9 +59,8 @@ DB_CONFIG = {
     "password": os.getenv("DB_PASSWORD", "azerty"),
 }
 
-QDRANT_HOST = os.getenv("QDRANT_HOST", "localhost")
-QDRANT_PORT = int(os.getenv("QDRANT_PORT", "6333"))
-QDRANT_URL = f"http://{QDRANT_HOST}:{QDRANT_PORT}"
+QDRANT_URL = os.getenv("QDRANT_URL") or f"http://{os.getenv('QDRANT_HOST', 'localhost')}:{os.getenv('QDRANT_PORT', '6333')}"
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
 
 
 # ---------------------------------------------------------------------------
@@ -224,9 +223,16 @@ async def export_mysql(output_path: Path) -> dict:
 # ---------------------------------------------------------------------------
 # Export Qdrant (snapshots natifs)
 # ---------------------------------------------------------------------------
+def _qdrant_headers() -> dict:
+    headers = {}
+    if QDRANT_API_KEY:
+        headers["api-key"] = QDRANT_API_KEY
+    return headers
+
+
 def http_get(url: str, timeout: int = 60) -> bytes:
     """GET HTTP, retourne le contenu binaire."""
-    req = urllib.request.Request(url, method="GET")
+    req = urllib.request.Request(url, method="GET", headers=_qdrant_headers())
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
@@ -236,7 +242,7 @@ def http_get_json(url: str, timeout: int = 30) -> dict:
 
 
 def http_post(url: str, timeout: int = 60) -> dict:
-    req = urllib.request.Request(url, method="POST", data=b"")
+    req = urllib.request.Request(url, method="POST", data=b"", headers=_qdrant_headers())
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -279,6 +285,7 @@ def export_qdrant_collection(collection: str, output_dir: Path, timestamp: str) 
         req = urllib.request.Request(
             f"{QDRANT_URL}/collections/{collection}/snapshots/{snapshot_name}",
             method="DELETE",
+            headers=_qdrant_headers(),
         )
         urllib.request.urlopen(req, timeout=30)
     except urllib.error.URLError:
@@ -346,7 +353,7 @@ def main():
     if args.only in (None, "mysql"):
         print(f"  MySQL : docker exec -i <conteneur_mysql> mysql -u{DB_CONFIG['user']} -p{DB_CONFIG['password']} {DB_CONFIG['db']} < {sql_path}")
     if args.only in (None, "qdrant"):
-        print(f"  Qdrant : curl -X PUT http://{QDRANT_HOST}:{QDRANT_PORT}/collections/{{name}}/snapshots/upload -F 'file=@<snapshot.tar.gz>'")
+        print(f"  Qdrant : curl -X PUT {QDRANT_URL}/collections/{{name}}/snapshots/upload -H 'api-key: $QDRANT_API_KEY' -F 'file=@<snapshot.tar.gz>'")
 
 
 if __name__ == "__main__":
