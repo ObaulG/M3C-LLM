@@ -171,6 +171,9 @@ async def _get_db_pool():
 
 
 async def get_db_connection():
+    if os.getenv("DB_BACKEND", "mysql").lower() == "postgres":
+        from database import postgres as _pg
+        return await _pg.get_db_connection()
     pool = await _get_db_pool()
     conn = await pool.acquire()
     return _PooledConnection(conn, pool)

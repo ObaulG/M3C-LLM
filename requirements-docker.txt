@@ -50,3 +50,4 @@ pyyaml
 umap-learn
 opentsne
 jsonref
+asyncpg==0.30.0

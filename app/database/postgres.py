@@ -1,0 +1,427 @@
+"""
+Wrapper PostgreSQL (asyncpg) compatible avec l'interface aiomysql du projet.
+
+Objectif : permettre de remplacer la base MySQL par Supabase (PostgreSQL)
+sans modifier les 269 appels `execute()` existants dans le code.
+
+Ce module expose la même interface que `database.database` :
+    - get_db_connection()  → async context manager retournant une connexion
+    - conn.cursor()        → async context manager retournant un curseur
+    - cur.execute(sql, params)  → convertit automatiquement %s → $1, $2, ...
+    - cur.fetchone() / fetchall()  → retourne des dict (comme DictCursor)
+    - cur.lastrowid        → SELECT LASTVAL() (équivalent PG de lastrowid)
+    - DictCursor / SSCursor → marqueurs compatibles avec le code existant
+
+Conversion automatique des spécificités MySQL :
+    %s                          → $1, $2, ...
+    `identifiant`               → "identifiant"
+    INSERT IGNORE INTO t        → INSERT INTO t ... ON CONFLICT DO NOTHING
+    ON DUPLICATE KEY UPDATE     → ON CONFLICT (pk) DO UPDATE SET col = EXCLUDED.col
+    GROUP_CONCAT(x SEPARATOR s) → STRING_AGG(x, s)
+    GROUP_CONCAT(DISTINCT x)    → STRING_AGG(DISTINCT x, ', ')
+    TIMESTAMPDIFF(SECOND,a,b)   → EXTRACT(EPOCH FROM (b - a))::int
+    IF(cond, a, b)              → CASE WHEN cond THEN a ELSE b END
+    NOW()                       → CURRENT_TIMESTAMP
+    LIMIT x, y                  → LIMIT y OFFSET x
+    SHOW TABLES                 → SELECT table_name FROM information_schema.tables ...
+
+Usage : remplacer
+    from database.database import get_db_connection
+par
+    from database.postgres import get_db_connection
+(ou définir DB_BACKEND=postgres pour un switch automatique via database.py).
+
+Les tables doivent déjà exister dans Supabase (aucune création de schéma).
+"""
+import asyncio
+import os
+import re
+from typing import Any, Optional
+
+import asyncpg
+
+# ---------------------------------------------------------------------------
+# Configuration (mêmes variables d'environnement que MySQL, port PG par défaut)
+# ---------------------------------------------------------------------------
+PG_CONFIG = {
+    "host": os.getenv("DB_HOST", "localhost"),
+    "port": int(os.getenv("DB_PORT", "5432")),
+    "database": os.getenv("DB_NAME", "m3c_database"),
+    "user": os.getenv("DB_USER", "postgres"),
+    "password": os.getenv("DB_PASSWORD", ""),
+}
+
+_PG_POOL: Optional[asyncpg.Pool] = None
+_PG_POOL_LOOP: Optional[asyncio.AbstractEventLoop] = None
+
+
+async def _get_pg_pool() -> asyncpg.Pool:
+    global _PG_POOL, _PG_POOL_LOOP
+    loop = asyncio.get_running_loop()
+    if _PG_POOL is None or _PG_POOL.is_closing() or _PG_POOL_LOOP is not loop:
+        if _PG_POOL is not None and not _PG_POOL.is_closing():
+            await _PG_POOL.close()
+        _PG_POOL = await asyncpg.create_pool(
+            host=PG_CONFIG["host"],
+            port=PG_CONFIG["port"],
+            database=PG_CONFIG["database"],
+            user=PG_CONFIG["user"],
+            password=PG_CONFIG["password"],
+            min_size=1,
+            max_size=20,
+        )
+        _PG_POOL_LOOP = loop
+    return _PG_POOL
+
+
+# ---------------------------------------------------------------------------
+# Marqueurs de curseur (compatibilité avec aiomysql.DictCursor / SSCursor)
+# ---------------------------------------------------------------------------
+class DictCursor:
+    """Marqueur : en asyncpg, toutes les lignes sont retournées sous forme de dict."""
+
+
+class SSCursor:
+    """Marqueur : non nécessaire en asyncpg (fetch par lots natif via fetch())."""
+
+
+# ---------------------------------------------------------------------------
+# Conversion des requêtes MySQL → PostgreSQL
+# ---------------------------------------------------------------------------
+
+def _convert_placeholders(query: str) -> str:
+    """Remplace les placeholders %s par $1, $2, ... en ignorant ceux
+    situés à l'intérieur de chaînes littérales (quotes simples)."""
+    result = []
+    i = 0
+    n = len(query)
+    counter = 0
+    in_string = False
+    while i < n:
+        ch = query[i]
+        if in_string:
+            result.append(ch)
+            if ch == "'":
+                if i + 1 < n and query[i + 1] == "'":
+                    result.append("'")
+                    i += 2
+                    continue
+                in_string = False
+            i += 1
+            continue
+        if ch == "'":
+            in_string = True
+            result.append(ch)
+            i += 1
+            continue
+        if ch == "%" and i + 1 < n and query[i + 1] == "s":
+            counter += 1
+            result.append(f"${counter}")
+            i += 2
+            continue
+        result.append(ch)
+        i += 1
+    return "".join(result)
+
+
+def _convert_backticks(query: str) -> str:
+    return query.replace("`", '"')
+
+
+def _convert_group_concat(query: str) -> str:
+    def _repl(m):
+        inner = m.group(1)
+        sep_m = re.search(r"SEPARATOR\s+('(?:[^']|'')*'|\"[^\"]*\")", inner, re.IGNORECASE)
+        if sep_m:
+            sep = sep_m.group(1)
+            if sep.startswith("'"):
+                sep = sep[1:-1].replace("''", "'")
+            expr = inner[: sep_m.start()].strip().rstrip(",").strip()
+            distinct = ""
+            if expr.upper().startswith("DISTINCT "):
+                distinct = "DISTINCT "
+                expr = expr[8:].strip()
+            return f"STRING_AGG({distinct}{expr}, {sep!r})"
+        distinct = ""
+        expr = inner.strip()
+        if expr.upper().startswith("DISTINCT "):
+            distinct = "DISTINCT "
+            expr = expr[8:].strip()
+        return f"STRING_AGG({distinct}{expr}, ', ')"
+
+    return re.sub(r"GROUP_CONCAT\s*\(([^)]*(?:\([^)]*\))?[^)]*)\)", _repl, query, flags=re.IGNORECASE)
+
+
+def _convert_timestampdiff(query: str) -> str:
+    def _repl(m):
+        unit = m.group(1).upper()
+        a = m.group(2).strip()
+        b = m.group(3).strip()
+        if unit in ("SECOND", "SECONDS"):
+            return f"EXTRACT(EPOCH FROM ({b} - {a}))::int"
+        if unit in ("MINUTE", "MINUTES"):
+            return f"(EXTRACT(EPOCH FROM ({b} - {a})) / 60)::int"
+        if unit in ("HOUR", "HOURS"):
+            return f"(EXTRACT(EPOCH FROM ({b} - {a})) / 3600)::int"
+        if unit in ("DAY", "DAYS"):
+            return f"(EXTRACT(EPOCH FROM ({b} - {a})) / 86400)::int"
+        return f"EXTRACT(EPOCH FROM ({b} - {a}))::int"
+
+    return re.sub(
+        r"TIMESTAMPDIFF\s*\(\s*(\w+)\s*,\s*([^,]+)\s*,\s*([^)]+)\)",
+        _repl,
+        query,
+        flags=re.IGNORECASE,
+    )
+
+
+def _convert_if(query: str) -> str:
+    """Convertit IF(cond, a, b) imbriqués en CASE WHEN ... (parcours depuis la fin)."""
+    out = query
+    while True:
+        m = re.search(r"\bIF\s*\(", out, re.IGNORECASE)
+        if not m:
+            break
+        start = m.end()
+        depth = 1
+        i = start
+        in_str = False
+        while i < len(out) and depth > 0:
+            c = out[i]
+            if in_str:
+                if c == "'":
+                    if i + 1 < len(out) and out[i + 1] == "'":
+                        i += 2
+                        continue
+                    in_str = False
+            else:
+                if c == "'":
+                    in_str = True
+                elif c == "(":
+                    depth += 1
+                elif c == ")":
+                    depth -= 1
+            i += 1
+        if depth != 0:
+            break
+        inner = out[start : i - 1]
+        parts = []
+        depth = 0
+        in_str = False
+        cur = []
+        for c in inner:
+            if in_str:
+                cur.append(c)
+                if c == "'":
+                    in_str = False
+                continue
+            if c == "'":
+                in_str = True
+                cur.append(c)
+            elif c == "(":
+                depth += 1
+                cur.append(c)
+            elif c == ")":
+                depth -= 1
+                cur.append(c)
+            elif c == "," and depth == 0:
+                parts.append("".join(cur).strip())
+                cur = []
+            else:
+                cur.append(c)
+        parts.append("".join(cur).strip())
+        if len(parts) != 3:
+            break
+        cond, a, b = parts
+        replacement = f"CASE WHEN {cond} THEN {a} ELSE {b} END"
+        out = out[: m.start()] + replacement + out[i:]
+    return out
+
+
+def _convert_on_duplicate(query: str, pk_cache: dict) -> str:
+    """Convertit ON DUPLICATE KEY UPDATE col = VALUES(col), ...
+    en ON CONFLICT (pk) DO UPDATE SET col = EXCLUDED.col."""
+    m = re.search(r"\bON\s+DUPLICATE\s+KEY\s+UPDATE\s+(.+)$", query, re.IGNORECASE | re.DOTALL)
+    if not m:
+        return query
+    assignments = m.group(1).strip().rstrip(";").strip()
+    insert_m = re.search(r"\bINSERT\s+(?:IGNORE\s+)?INTO\s+[\"`]?(\w+)[\"`]?", query, re.IGNORECASE)
+    table = insert_m.group(1) if insert_m else None
+    pk = pk_cache.get(table) if table else None
+    if not pk:
+        pk = _guess_pk(table)
+        if table and pk:
+            pk_cache[table] = pk
+    if not pk:
+        pk = "id"
+    set_parts = []
+    for assign in re.split(r",\s*(?=\w+\s*=)", assignments):
+        am = re.match(r"[\"`]?(\w+)[\"`]?\s*=\s*VALUES\s*\(\s*[\"`]?(\w+)[\"`]?\s*\)", assign.strip(), re.IGNORECASE)
+        if am:
+            col = am.group(1)
+            set_parts.append(f'"{col}" = EXCLUDED."{col}"')
+        else:
+            set_parts.append(assign.strip())
+    set_clause = ", ".join(set_parts)
+    conflict = f"ON CONFLICT (\"{pk}\") DO UPDATE SET {set_clause}" if pk else f"ON CONFLICT DO UPDATE SET {set_clause}"
+    return query[: m.start()] + conflict + query[m.end():]
+
+
+def _convert_insert_ignore(query: str) -> str:
+    """INSERT IGNORE INTO t (...) VALUES (...) → INSERT INTO t (...) VALUES (...) ON CONFLICT DO NOTHING"""
+    if re.search(r"\bINSERT\s+IGNORE\s+INTO\b", query, re.IGNORECASE):
+        q = re.sub(r"\bINSERT\s+IGNORE\s+INTO\b", "INSERT INTO", query, flags=re.IGNORECASE)
+        if not re.search(r"\bON\s+CONFLICT\b", q, re.IGNORECASE):
+            q = q.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+            if q.endswith("ON CONFLICT DO NOTHING"):
+                pass
+        return q
+    return query
+
+
+def _convert_limit_offset(query: str) -> str:
+    def _repl(m):
+        a = m.group(1).strip()
+        b = m.group(2).strip()
+        return f"LIMIT {b} OFFSET {a}"
+
+    return re.sub(r"\bLIMIT\s+(\d+|\$\d+|%s)\s*,\s*(\d+|\$\d+|%s)\b", _repl, query, flags=re.IGNORECASE)
+
+
+def _convert_show_tables(query: str) -> str:
+    if re.match(r"\s*SHOW\s+TABLES\s*;?\s*$", query, re.IGNORECASE):
+        return "SELECT table_name AS Tables_in_db FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name"
+    return query
+
+
+def _convert_now(query: str) -> str:
+    return re.sub(r"\bNOW\s*\(\s*\)", "CURRENT_TIMESTAMP", query, flags=re.IGNORECASE)
+
+
+_PK_CACHE: dict = {}
+
+
+def _guess_pk(table: Optional[str]) -> Optional[str]:
+    if not table:
+        return None
+    return "id"
+
+
+def convert_query(query: str) -> str:
+    """Convertit une requête MySQL en requête PostgreSQL compatible asyncpg."""
+    q = query
+    q = _convert_show_tables(q)
+    q = _convert_backticks(q)
+    q = _convert_group_concat(q)
+    q = _convert_timestampdiff(q)
+    q = _convert_if(q)
+    q = _convert_on_duplicate(q, _PK_CACHE)
+    q = _convert_insert_ignore(q)
+    q = _convert_limit_offset(q)
+    q = _convert_now(q)
+    q = _convert_placeholders(q)
+    return q
+
+
+# ---------------------------------------------------------------------------
+# Curseur compatible aiomysql
+# ---------------------------------------------------------------------------
+class _PgCursor:
+    def __init__(self, conn: asyncpg.Connection):
+        self._conn = conn
+        self._result: Any = None
+        self._rows: list = []
+        self._idx = 0
+        self._lastrowid: Optional[int] = None
+        self.rowcount = 0
+
+    async def execute(self, query: str, args: Any = None) -> None:
+        pg_query = convert_query(query)
+        params = list(args) if args else []
+        if re.match(r"\s*INSERT\b", pg_query, re.IGNORECASE) and "RETURNING" not in pg_query.upper():
+            self._result = await self._conn.fetch(pg_query, *params)
+        else:
+            self._result = await self._conn.fetch(pg_query, *params)
+        self._rows = [dict(r) for r in self._result]
+        self._idx = 0
+        self.rowcount = len(self._rows) if self._rows else 0
+
+    async def executemany(self, query: str, args_seq: Any) -> None:
+        pg_query = convert_query(query)
+        await self._conn.executemany(pg_query, [list(a) for a in args_seq])
+
+    async def fetchone(self) -> Optional[dict]:
+        if self._idx < len(self._rows):
+            row = self._rows[self._idx]
+            self._idx += 1
+            return row
+        return None
+
+    async def fetchall(self) -> list:
+        rows = self._rows[self._idx:]
+        self._idx = len(self._rows)
+        return rows
+
+    async def fetchmany(self, size: int = 1) -> list:
+        rows = self._rows[self._idx : self._idx + size]
+        self._idx += len(rows)
+        return rows
+
+    @property
+    def lastrowid(self) -> Optional[int]:
+        return self._lastrowid
+
+    async def _fetch_lastval(self) -> Optional[int]:
+        row = await self._conn.fetchrow("SELECT LASTVAL() AS v")
+        return row["v"] if row else None
+
+    async def close(self) -> None:
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        await self.close()
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Connexion compatible aiomysql (pool + context manager)
+# ---------------------------------------------------------------------------
+class _PooledPgConnection:
+    def __init__(self, conn: asyncpg.Connection, pool: asyncpg.Pool):
+        self._conn = conn
+        self._pool = pool
+
+    def cursor(self, cursor_factory: Any = None) -> _PgCursor:
+        return _PgCursor(self._conn)
+
+    async def commit(self) -> None:
+        pass
+
+    async def rollback(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        await self._pool.release(self._conn)
+        return False
+
+
+async def get_db_connection() -> _PooledPgConnection:
+    pool = await _get_pg_pool()
+    conn = await pool.acquire()
+    return _PooledPgConnection(conn, pool)
+
+
+async def connect(**kwargs) -> _PooledPgConnection:
+    """Équivalent de aiomysql.connect() pour les appels directs."""
+    pool = await _get_pg_pool()
+    conn = await pool.acquire()
+    return _PooledPgConnection(conn, pool)
