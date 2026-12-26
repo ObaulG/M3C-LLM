@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: m3c-llm-app
+    runtime: docker
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    plan: starter
+    region: frankfurt
+    envVars:
+      - key: DB_BACKEND
+        value: "postgres"
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "6543"
+      - key: DB_NAME
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_HOST
+        sync: false
+      - key: QDRANT_PORT
+        value: "6333"
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: API_HOST
+        value: "0.0.0.0"
+      - key: REQUIRE_USER_MISTRAL_API_KEY
+        value: "true"
+      - key: MISTRAL_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SOLR_ENABLED
+        value: "0"
+      - key: LOCAL_BACKUP_ON_SHUTDOWN
+        value: "false"
+      - key: LOCAL_BACKUP_INTERVAL_SECONDS
+        value: "0"
+      - key: PYTHONASYNCIODEBUG
+        value: "0"
+    healthCheckPath: /docs

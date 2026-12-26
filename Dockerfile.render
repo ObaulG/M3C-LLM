@@ -1,0 +1,46 @@
+# Dockerfile pour Render - application web uniquement
+# MySQL et Qdrant sont hébergés séparément (externes)
+
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+# Dépendances système : libmariadb pour aiomysql/pymysql, netcat pour les healthchecks
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libmariadb-dev \
+    libmariadb-dev-compat \
+    gcc \
+    pkg-config \
+    netcat-openbsd \
+    && rm -rf /var/lib/apt/lists/*
+
+# Installer les dépendances Python (version CPU, sans GPU)
+COPY requirements-docker.txt requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copier le code source
+COPY app/ ./app/
+COPY config/ ./config/
+COPY docker/app/entrypoint-render.sh /entrypoint.sh
+
+# Créer les répertoires de données
+RUN mkdir -p /app/data \
+    && mkdir -p /app/rag_sessions \
+    && mkdir -p /app/rag_sessions_csv \
+    && mkdir -p /app/session_evaluations \
+    && mkdir -p /app/temp_pdfs \
+    && mkdir -p /app/exports
+
+RUN chmod +x /entrypoint.sh
+
+# Render fournit PORT dynamiquement ; on l'expose pour la documentation
+EXPOSE 10000
+
+ENTRYPOINT ["/entrypoint.sh"]

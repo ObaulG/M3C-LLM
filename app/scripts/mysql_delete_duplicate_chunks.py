@@ -97,10 +97,20 @@ def fetch_qdrant_chunk_ids(client, collection_name):
 async def main():
     args = parse_args()
 
-    qdrant_client = QdrantClient(
-        host=os.getenv("QDRANT_HOST", "localhost"),
-        port=int(os.getenv("QDRANT_PORT", "6333")),
-    )
+    _qdrant_config = {}
+    _qdrant_url = os.getenv("QDRANT_URL")
+    if _qdrant_url:
+        _qdrant_config["url"] = _qdrant_url
+        _api_key = os.getenv("QDRANT_API_KEY")
+        if _api_key:
+            _qdrant_config["api_key"] = _api_key
+    else:
+        _qdrant_config["host"] = os.getenv("QDRANT_HOST", "localhost")
+        _qdrant_config["port"] = int(os.getenv("QDRANT_PORT", "6333"))
+        _api_key = os.getenv("QDRANT_API_KEY")
+        if _api_key:
+            _qdrant_config["api_key"] = _api_key
+    qdrant_client = QdrantClient(**_qdrant_config)
 
     print(f"Collection Qdrant : {args.collection}")
     print("Lecture des chunk_id référencés dans Qdrant...")

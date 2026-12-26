@@ -2,11 +2,20 @@ import os
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
 
-# Configuration Qdrant
-QDRANT_CONFIG = {
-    "host": os.getenv("QDRANT_HOST", "localhost"),
-    "port": int(os.getenv("QDRANT_PORT", "6333")),
-}
+# Configuration Qdrant (supporte host/port ou url+api_key pour Qdrant Cloud)
+QDRANT_CONFIG = {}
+_qdrant_url = os.getenv("QDRANT_URL")
+if _qdrant_url:
+    QDRANT_CONFIG["url"] = _qdrant_url
+    _api_key = os.getenv("QDRANT_API_KEY")
+    if _api_key:
+        QDRANT_CONFIG["api_key"] = _api_key
+else:
+    QDRANT_CONFIG["host"] = os.getenv("QDRANT_HOST", "localhost")
+    QDRANT_CONFIG["port"] = int(os.getenv("QDRANT_PORT", "6333"))
+    _api_key = os.getenv("QDRANT_API_KEY")
+    if _api_key:
+        QDRANT_CONFIG["api_key"] = _api_key
 
 # Nom de la collection à corriger
 COLLECTION_NAME = "LD-mistral-mistral-embed-1024"  # Remplace par le nom de ta collection
@@ -28,7 +37,7 @@ def fix_payload(payload):
 
 def main():
     # Initialisation du client Qdrant
-    client = QdrantClient(host=QDRANT_CONFIG["host"], port=QDRANT_CONFIG["port"])
+    client = QdrantClient(**QDRANT_CONFIG)
 
     # Initialisation des statistiques
     total_points = 0
