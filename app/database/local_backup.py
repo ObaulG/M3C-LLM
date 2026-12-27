@@ -8,6 +8,11 @@ Fournit une fonction unique, `backup_local()`, appelable :
   - périodiquement : `periodic_local_backup(interval)` (variable
     d'environnement LOCAL_BACKUP_INTERVAL_SECONDS, défaut : 0 = désactivé)
 
+Les sauvegardes automatiques du serveur (arrêt et périodique) sont activées ou
+désactivées globalement via la variable d'environnement LOCAL_BACKUP_ENABLED
+(défaut : true). La mise à false désactive les deux sans toucher aux autres
+réglages ; l'exécution manuelle en ligne de commande reste possible.
+
 Ce qui est sauvegardé :
   - MySQL : uniquement les tables listées dans app/database/fix_text_encodings.py
     (TABLES, liste exhaustive du projet). Pour chaque table présente dans la
