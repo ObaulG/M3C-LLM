@@ -931,11 +931,11 @@ async def ensure_user_profile(user_id: str, conn) -> None:
     """
     query = """
         INSERT IGNORE INTO user_profiles (user_id, is_active, last_activity_at)
-        VALUES (%s, TRUE, NOW())
+        VALUES (%s, %s, NOW())
     """
     
     async with conn.cursor() as cursor:
-        await cursor.execute(query, (user_id,))
+        await cursor.execute(query, (user_id, True))
     
     await conn.commit()
 
