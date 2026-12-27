@@ -6,37 +6,23 @@ services:
     dockerContext: .
     plan: starter
     region: frankfurt
+    # ATTENTION : ne PAS déclarer ici les variables secrètes (DB_PASSWORD,
+    # QDRANT_API_KEY, clés LLM...). Les déclarer dans render.yaml (même avec
+    # sync: false) fait que chaque "Apply" du blueprint peut réinitialiser
+    # les valeurs saisies manuellement dans le dashboard Render.
+    # Saisir ces secrets une fois pour toutes dans :
+    #   Dashboard Render → service m3c-llm-app → Environment
     envVars:
       - key: DB_BACKEND
         value: "postgres"
-      - key: DB_HOST
-        sync: false
       - key: DB_PORT
         value: "6543"
-      - key: DB_NAME
-        sync: false
-      - key: DB_USER
-        sync: false
-      - key: DB_PASSWORD
-        sync: false
-      - key: QDRANT_URL
-        sync: false
-      - key: QDRANT_HOST
-        sync: false
       - key: QDRANT_PORT
         value: "6333"
-      - key: QDRANT_API_KEY
-        sync: false
       - key: API_HOST
         value: "0.0.0.0"
       - key: REQUIRE_USER_MISTRAL_API_KEY
         value: "true"
-      - key: MISTRAL_API_KEY
-        sync: false
-      - key: GROQ_API_KEY
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
       - key: SOLR_ENABLED
         value: "0"
       - key: LOCAL_BACKUP_ON_SHUTDOWN
