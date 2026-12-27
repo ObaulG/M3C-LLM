@@ -122,8 +122,8 @@ function createSourcesSection(response) {
 // Observation de lecture de documents (timestamps ouverture/fermeture)
 // ============================================================
 
-const API_URL_OBSERVATION_OPEN = 'http://localhost:8000/api/observations/document-open';
-const API_URL_OBSERVATION_CLOSE = 'http://localhost:8000/api/observations/document-close';
+const API_URL_OBSERVATION_OPEN = '/api/observations/document-open';
+const API_URL_OBSERVATION_CLOSE = '/api/observations/document-close';
 
 // Identifiant anonyme persistant pour les visiteurs non connectés
 function getAnonymousUserId() {
@@ -238,10 +238,9 @@ function createShowPdfButton(source) {
         }
 
         const numPage = source.metadata.num_page;
-        const serverUrl = "http://localhost:8000";
 
         // route vers la requête
-        let pdfUrl = `${serverUrl}/get_pdf/by_id?resource_id=${resource_id}`;
+        let pdfUrl = `/get_pdf/by_id?resource_id=${resource_id}`;
 
         if (numPage !== undefined && numPage !== null) {
             pdfUrl += `#page=${numPage}`;
