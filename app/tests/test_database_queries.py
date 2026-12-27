@@ -79,7 +79,7 @@ class TestDatabaseQueries(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('"pdf"', normalized)
         self.assertIn("STRING_AGG(DISTINCT CONCAT(v_creator.value, ''), ', ')", normalized)
 
-    async def test_cursor_is_awaitable_and_text_id_params_are_strings(self):
+    async def test_cursor_converts_id_params_to_schema_types(self):
         raw_connection = FakeConnection()
         raw_connection.rows = [Record(id=45)]
         connection = postgres._PooledPgConnection(raw_connection, FakePool())
@@ -98,6 +98,32 @@ class TestDatabaseQueries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resource_id, "resource-123")
         _, params = raw_connection.queries[1]
         self.assertEqual(params, (45,))
+
+        await cursor.execute("SELECT id FROM text_chunks WHERE id = %s", ("0001",))
+        _, params = raw_connection.queries[2]
+        self.assertEqual(params, ("0001",))
+
+        await cursor.execute(
+            "SELECT td.source_id FROM text_documents td WHERE td.id = %s",
+            ("116806",),
+        )
+        _, params = raw_connection.queries[3]
+        self.assertEqual(params, (116806,))
+
+    async def test_rag_numeric_id_params_are_integers(self):
+        raw_connection = FakeConnection()
+        raw_connection.rows = [Record(source_id="116806")]
+        connection = postgres._PooledPgConnection(raw_connection, FakePool())
+
+        resource_id = await database.get_resource_id_from_document_id(connection, "116806")
+        self.assertEqual(resource_id, "116806")
+
+        raw_connection.rows = [Record(title="Title", creator="Creator", created_at=None)]
+        metadata = await database.get_resource_basic_metadata(connection, resource_id)
+
+        self.assertEqual(metadata["title"], "Title")
+        self.assertEqual(raw_connection.queries[0][1], (116806,))
+        self.assertEqual(raw_connection.queries[1][1], (116806,))
 
     async def test_observation_is_raw_is_converted_by_the_wrapper(self):
         raw_connection = FakeConnection()
