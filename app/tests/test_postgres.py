@@ -133,6 +133,14 @@ class TestQueryConversion(unittest.TestCase):
         self.assertIn("is_raw = 0", converted)
         self.assertIn("note = 'TRUE'", converted)
 
+    def test_double_quoted_mysql_strings_are_converted(self):
+        converted = postgres.convert_query(
+            'SELECT * FROM `user` WHERE `name` = "alice" AND `role` = "guest"'
+        )
+        self.assertIn('FROM "user"', converted)
+        self.assertIn('"name" = \'alice\'', converted)
+        self.assertIn('"role" = \'guest\'', converted)
+
     def test_json_functions_are_converted(self):
         query = """
             SELECT JSON_ARRAYAGG(JSON_OBJECT('id', ki.id, 'name', ki.name)),
