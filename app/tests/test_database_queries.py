@@ -61,6 +61,23 @@ class TestDatabaseQueries(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("GROUP_CONCAT", normalized)
         self.assertNotIn("= TRUE", normalized)
 
+    async def test_document_query_matches_schema_types(self):
+        raw_connection = FakeConnection()
+        connection = postgres._PooledPgConnection(raw_connection, FakePool())
+
+        result = await database.get_all_documents(connection)
+
+        self.assertEqual(result, [])
+        query, params = raw_connection.queries[0]
+        normalized = " ".join(query.split())
+        self.assertEqual(params, ())
+        self.assertIn("td.source_id = CONCAT(m.item_id, '')", normalized)
+        self.assertIn("td.source_id = CONCAT(v_title.resource_id, '')", normalized)
+        self.assertIn("td.source_id = CONCAT(v_creator.resource_id, '')", normalized)
+        self.assertIn("m.extension = 'pdf'", normalized)
+        self.assertNotIn('"pdf"', normalized)
+        self.assertIn("STRING_AGG(DISTINCT CONCAT(v_creator.value, ''), ', ')", normalized)
+
     async def test_observation_is_raw_is_converted_by_the_wrapper(self):
         raw_connection = FakeConnection()
         connection = postgres._PooledPgConnection(raw_connection, FakePool())

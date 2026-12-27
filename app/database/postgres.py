@@ -139,25 +139,33 @@ def _convert_reserved_tables(query: str) -> str:
     )
 
 
-def _convert_target_id_comparisons(query: str) -> str:
+def _convert_text_id_comparisons(query: str) -> str:
+    text_columns = {"target_id", "source_id"}
+    pattern = re.compile(r"\b(?P<left>\w+\.\w+)\s*=\s*(?P<right>\w+\.\w+)\b")
+
+    def replace(match: re.Match) -> str:
+        left = match.group("left")
+        right = match.group("right")
+        left_is_text = left.rsplit(".", 1)[1].lower() in text_columns
+        right_is_text = right.rsplit(".", 1)[1].lower() in text_columns
+        if left_is_text == right_is_text:
+            return match.group(0)
+        if left_is_text:
+            return f"{left} = CONCAT({right}, '')"
+        return f"CONCAT({left}, '') = {right}"
+
+    return pattern.sub(replace, query)
+
+
+def _convert_double_quoted_strings(query: str) -> str:
     pattern = re.compile(
-        r"\b(?:(?P<target_left>\w+\.target_id)\s*=\s*(?P<other_right>\w+\.\w+)"
-        r"|(?P<other_left>\w+\.\w+)\s*=\s*(?P<target_right>\w+\.target_id))\b",
+        r"(?P<prefix>=|!=|<>|<=|>=|<|>|\bLIKE\b)\s*\"(?P<value>(?:[^\"]|\"\")+)\"",
         re.IGNORECASE,
     )
 
     def replace(match: re.Match) -> str:
-        if match.group("target_left"):
-            target = match.group("target_left")
-            other = match.group("other_right")
-            if other.lower().endswith(".target_id"):
-                return match.group(0)
-            return f"{target} = CONCAT({other}, '')"
-        other = match.group("other_left")
-        target = match.group("target_right")
-        if other.lower().endswith(".target_id"):
-            return match.group(0)
-        return f"CONCAT({other}, '') = {target}"
+        value = match.group("value").replace('""', '"').replace("'", "''")
+        return f"{match.group('prefix')} '{value}'"
 
     return pattern.sub(replace, query)
 
@@ -442,9 +450,10 @@ def convert_query(query: str) -> str:
     """Convertit une requête MySQL en requête PostgreSQL compatible asyncpg."""
     q = query
     q = _convert_show_tables(q)
+    q = _convert_double_quoted_strings(q)
     q = _convert_backticks(q)
     q = _convert_reserved_tables(q)
-    q = _convert_target_id_comparisons(q)
+    q = _convert_text_id_comparisons(q)
     q = _convert_having_aliases(q)
     q = _convert_group_concat(q)
     q = _convert_timestampdiff(q)
