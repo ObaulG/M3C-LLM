@@ -446,6 +446,24 @@ def _guess_pk(table: Optional[str]) -> Optional[tuple]:
     return _TABLE_PKS.get(table, ("id",))
 
 
+def _convert_text_id_parameters(query: str, params: list) -> list:
+    converted = list(params)
+    pattern = re.compile(
+        r"(?:\b(?:\w+\.)?(?:target_id|source_id)\s*=\s*%s"
+        r"|%s\s*=\s*(?:\w+\.)?(?:target_id|source_id)\b)",
+        re.IGNORECASE,
+    )
+    for match in pattern.finditer(query):
+        placeholder = match.start() + match.group(0).index("%s")
+        index = query[:placeholder].count("%s")
+        if index >= len(converted):
+            continue
+        value = converted[index]
+        if isinstance(value, int) and not isinstance(value, bool):
+            converted[index] = str(value)
+    return converted
+
+
 def convert_query(query: str) -> str:
     """Convertit une requête MySQL en requête PostgreSQL compatible asyncpg."""
     q = query
@@ -482,8 +500,8 @@ class _PgCursor:
         self.rowcount = 0
 
     async def execute(self, query: str, args: Any = None) -> None:
+        params = _convert_text_id_parameters(query, list(args) if args else [])
         pg_query = convert_query(query)
-        params = list(args) if args else []
         insert_m = re.match(r"\s*INSERT\s+INTO\s+\"?(\w+)\"?", pg_query, re.IGNORECASE)
         is_insert = insert_m is not None
         has_returning = "RETURNING" in pg_query.upper()
@@ -532,6 +550,12 @@ class _PgCursor:
     @property
     def lastrowid(self) -> Optional[int]:
         return self._lastrowid
+
+    def __await__(self):
+        async def return_self():
+            return self
+
+        return return_self().__await__()
 
     async def close(self) -> None:
         pass

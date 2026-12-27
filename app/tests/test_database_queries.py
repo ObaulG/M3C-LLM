@@ -28,12 +28,13 @@ class Record:
 class FakeConnection:
     def __init__(self):
         self.queries = []
+        self.rows = []
 
     async def fetch(self, query, *params):
         self.queries.append((query, params))
         if query.lstrip().upper().startswith("INSERT INTO OBSERVATIONS"):
             return [Record(id=11)]
-        return []
+        return self.rows
 
 
 class FakePool:
@@ -77,6 +78,26 @@ class TestDatabaseQueries(unittest.IsolatedAsyncioTestCase):
         self.assertIn("m.extension = 'pdf'", normalized)
         self.assertNotIn('"pdf"', normalized)
         self.assertIn("STRING_AGG(DISTINCT CONCAT(v_creator.value, ''), ', ')", normalized)
+
+    async def test_cursor_is_awaitable_and_text_id_params_are_strings(self):
+        raw_connection = FakeConnection()
+        raw_connection.rows = [Record(id=45)]
+        connection = postgres._PooledPgConnection(raw_connection, FakePool())
+
+        cursor = await connection.cursor()
+        self.assertIsInstance(cursor, postgres._PgCursor)
+
+        result = await database.get_document_id_from_resource_id(connection, 123)
+        self.assertEqual(result, (45,))
+        query, params = raw_connection.queries[0]
+        self.assertEqual(params, ("123",))
+        self.assertIn("source_id = $1", query)
+
+        raw_connection.rows = [Record(source_id="resource-123")]
+        resource_id = await database.get_resource_id_from_document_id(connection, 45)
+        self.assertEqual(resource_id, "resource-123")
+        _, params = raw_connection.queries[1]
+        self.assertEqual(params, (45,))
 
     async def test_observation_is_raw_is_converted_by_the_wrapper(self):
         raw_connection = FakeConnection()
