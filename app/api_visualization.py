@@ -16,8 +16,6 @@ from database.database import get_db_connection, get_all_documents, get_chunks_f
 from rag_session import RAGSessionManager
 
 import numpy as np
-from openTSNE import TSNE
-from umap import UMAP
 
 router = APIRouter()
 
@@ -396,6 +394,7 @@ async def compute_tsne_projection(request: TSNERequest):
         TSNEResponse with 2D/3D projected coordinates
     """
     try:
+        from openTSNE import TSNE
         embeddings_array = np.array(request.embeddings, dtype=np.float32)
         print("embeddings converted to np.array")
         
@@ -467,6 +466,7 @@ async def compute_umap_projection(request: UMAPRequest):
         UMAPResponse with 2D/3D projected coordinates
     """
     try:
+        from umap import UMAP
         embeddings_array = np.array(request.embeddings, dtype=np.float32)
         print("embeddings converted to np.array")
         
