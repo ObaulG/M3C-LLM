@@ -39,6 +39,7 @@ echo "QDRANT_HOST: ${QDRANT_HOST}"
 echo "QDRANT_PORT: ${QDRANT_PORT}"
 echo "API_HOST: ${API_HOST}"
 echo "API_PORT: ${API_PORT}"
+echo "LOAD_TORCH: ${LOAD_TORCH:-false}"
 echo ""
 
 # Démarrer l'application avec uvicorn

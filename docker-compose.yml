@@ -124,6 +124,9 @@ services:
       API_PORT: 8000
       # Variables pour éviter les problèmes Windows/Linux
       PYTHONASYNCIODEBUG: 0
+      # Chargement conditionnel de torch + monitoring RAM
+      # (true uniquement si les LLM tournent sur le même appareil, ex. Ollama local)
+      LOAD_TORCH: ${LOAD_TORCH:-false}
       # Solr désactivé par défaut (non déployé en conteneur)
       SOLR_ENABLED: ${SOLR_ENABLED:-0}
       # clefs API

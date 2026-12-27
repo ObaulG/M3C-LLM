@@ -1116,8 +1116,16 @@ if __name__ == "__main__":
     print("exists =", os.path.exists("rag_sessions_csv"))
     print("absolute =", os.path.abspath("rag_sessions_csv"))
     print("=" * 60 + "\n")
-    import torch
-    print(torch.cuda.is_available())
+    try:
+        from app.torch_monitor import is_load_torch_enabled, get_torch, log_memory_usage
+    except ImportError:
+        from torch_monitor import is_load_torch_enabled, get_torch, log_memory_usage
+    if is_load_torch_enabled():
+        torch = get_torch()
+        print(f"CUDA available: {torch.cuda.is_available()}")
+        log_memory_usage("démarrage serveur (LOAD_TORCH=true)")
+    else:
+        print("LOAD_TORCH=false : torch non chargé (LLM distants ou API).")
     uvicorn.run(
         "api_server:app",
         host=host,

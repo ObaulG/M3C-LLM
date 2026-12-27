@@ -33,4 +33,6 @@ services:
         value: "0"
       - key: PYTHONASYNCIODEBUG
         value: "0"
+      - key: LOAD_TORCH
+        value: "false"
     healthCheckPath: /docs
