@@ -1,0 +1,131 @@
+import importlib.util
+import os
+import unittest
+
+
+MODULE_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "postgres.py")
+SPEC = importlib.util.spec_from_file_location("postgres_under_test", MODULE_PATH)
+postgres = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(postgres)
+
+
+class Record:
+    def __init__(self, **values):
+        self.values = values
+
+    def keys(self):
+        return self.values.keys()
+
+    def __getitem__(self, key):
+        return self.values[key]
+
+    def __iter__(self):
+        return iter(self.values.values())
+
+
+class FakeConnection:
+    def __init__(self, rows=None):
+        self.rows = rows or []
+        self.queries = []
+
+    async def fetch(self, query, *params):
+        self.queries.append((query, params))
+        return self.rows
+
+
+class TestQueryConversion(unittest.TestCase):
+    def test_user_table_is_quoted(self):
+        cases = (
+            ("SELECT id FROM user WHERE id = %s", 'FROM "user" WHERE id = $1'),
+            ("INSERT INTO user (name) VALUES (%s)", 'INTO "user" (name) VALUES ($1)'),
+            ("UPDATE user SET role = %s WHERE id = %s", 'UPDATE "user" SET role = $1 WHERE id = $2'),
+            ("SELECT * FROM `user`", 'SELECT * FROM "user"'),
+        )
+        for query, expected in cases:
+            with self.subTest(query=query):
+                self.assertIn(expected, postgres.convert_query(query))
+
+    def test_user_join_does_not_quote_similar_table_names(self):
+        query = "SELECT * FROM user_role_change urc JOIN user u ON u.id = urc.user_id"
+        converted = postgres.convert_query(query)
+        self.assertIn("FROM user_role_change urc", converted)
+        self.assertIn('JOIN "user" u', converted)
+
+    def test_profile_upsert_uses_user_id(self):
+        query = """
+            INSERT INTO user_profile_info (user_id, gender, age_range, academic_status, search_goals)
+            VALUES (%s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                gender = VALUES(gender),
+                age_range = VALUES(age_range),
+                academic_status = VALUES(academic_status),
+                search_goals = VALUES(search_goals);
+        """
+        converted = postgres.convert_query(query)
+        self.assertIn('ON CONFLICT ("user_id") DO UPDATE SET', converted)
+        self.assertIn('gender = EXCLUDED."gender"', converted)
+        self.assertIn('search_goals = EXCLUDED."search_goals"', converted)
+        self.assertNotIn("VALUES(gender)", converted)
+
+    def test_composite_upsert_preserves_expressions(self):
+        query = """
+            INSERT INTO user_knowledge_states (user_id, knowledge_id, score)
+            VALUES (%s, %s, %s)
+            ON DUPLICATE KEY UPDATE score = GREATEST(score, VALUES(score));
+        """
+        converted = postgres.convert_query(query)
+        self.assertIn('ON CONFLICT ("user_id", "knowledge_id") DO UPDATE SET', converted)
+        self.assertIn('GREATEST(score, EXCLUDED."score")', converted)
+
+
+class TestCursor(unittest.IsolatedAsyncioTestCase):
+    async def test_default_cursor_returns_tuples_and_dict_cursor_returns_dicts(self):
+        connection = FakeConnection([Record(id=7, name="alice")])
+        pooled = postgres._PooledPgConnection(connection, None)
+
+        cursor = pooled.cursor()
+        await cursor.execute("SELECT id, name FROM user")
+        self.assertEqual(await cursor.fetchone(), (7, "alice"))
+
+        dict_cursor = pooled.cursor(postgres.DictCursor)
+        await dict_cursor.execute("SELECT id, name FROM user")
+        self.assertEqual(await dict_cursor.fetchone(), {"id": 7, "name": "alice"})
+
+    async def test_insert_returning_sets_lastrowid(self):
+        connection = FakeConnection([Record(id=42, name="alice")])
+        cursor = postgres._PgCursor(connection)
+
+        await cursor.execute("INSERT INTO user (name) VALUES (%s);", ("alice",))
+
+        query = connection.queries[0][0]
+        self.assertIn('INSERT INTO "user"', query)
+        self.assertTrue(query.endswith("RETURNING *;"))
+        self.assertEqual(cursor.lastrowid, 42)
+
+    async def test_conflicting_insert_does_not_reuse_an_old_id(self):
+        connection = FakeConnection([Record(id=42, name="alice")])
+        cursor = postgres._PgCursor(connection)
+        await cursor.execute("INSERT INTO user (name) VALUES (%s)", ("alice",))
+        self.assertEqual(cursor.lastrowid, 42)
+
+        connection.rows = []
+        await cursor.execute(
+            "INSERT INTO user (name) VALUES (%s) ON CONFLICT DO NOTHING",
+            ("alice",),
+        )
+        self.assertIsNone(cursor.lastrowid)
+
+    async def test_custom_integer_primary_key_sets_lastrowid(self):
+        connection = FakeConnection([Record(feedback_id=9, message_id="message")])
+        cursor = postgres._PgCursor(connection)
+
+        await cursor.execute(
+            "INSERT INTO chatbot_feedbacks (message_id) VALUES (%s)",
+            ("message",),
+        )
+
+        self.assertEqual(cursor.lastrowid, 9)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,8 +8,8 @@ Ce module expose la même interface que `database.database` :
     - get_db_connection()  → async context manager retournant une connexion
     - conn.cursor()        → async context manager retournant un curseur
     - cur.execute(sql, params)  → convertit automatiquement %s → $1, $2, ...
-    - cur.fetchone() / fetchall()  → retourne des dict (comme DictCursor)
-    - cur.lastrowid        → SELECT LASTVAL() (équivalent PG de lastrowid)
+    - cur.fetchone() / fetchall()  → tuples par défaut, dict avec DictCursor
+    - cur.lastrowid        → clé retournée par INSERT ... RETURNING
     - DictCursor / SSCursor → marqueurs compatibles avec le code existant
 
 Conversion automatique des spécificités MySQL :
@@ -126,6 +126,15 @@ def _convert_placeholders(query: str) -> str:
 
 def _convert_backticks(query: str) -> str:
     return query.replace("`", '"')
+
+
+def _convert_reserved_tables(query: str) -> str:
+    return re.sub(
+        r"\b(FROM|JOIN|INTO|UPDATE|TABLE)\s+user\b",
+        lambda match: f'{match.group(1)} "user"',
+        query,
+        flags=re.IGNORECASE,
+    )
 
 
 def _convert_group_concat(query: str) -> str:
@@ -253,17 +262,15 @@ def _convert_on_duplicate(query: str, pk_cache: dict) -> str:
         if table and pk:
             pk_cache[table] = pk
     if not pk:
-        pk = "id"
-    set_parts = []
-    for assign in re.split(r",\s*(?=\w+\s*=)", assignments):
-        am = re.match(r"[\"`]?(\w+)[\"`]?\s*=\s*VALUES\s*\(\s*[\"`]?(\w+)[\"`]?\s*\)", assign.strip(), re.IGNORECASE)
-        if am:
-            col = am.group(1)
-            set_parts.append(f'"{col}" = EXCLUDED."{col}"')
-        else:
-            set_parts.append(assign.strip())
-    set_clause = ", ".join(set_parts)
-    conflict = f"ON CONFLICT (\"{pk}\") DO UPDATE SET {set_clause}" if pk else f"ON CONFLICT DO UPDATE SET {set_clause}"
+        pk = ("id",)
+    set_clause = re.sub(
+        r"\bVALUES\s*\(\s*[\"`]?(\w+)[\"`]?\s*\)",
+        lambda match: f'EXCLUDED."{match.group(1)}"',
+        assignments,
+        flags=re.IGNORECASE,
+    )
+    pk_columns = ", ".join(f'"{column}"' for column in pk)
+    conflict = f"ON CONFLICT ({pk_columns}) DO UPDATE SET {set_clause}"
     return query[: m.start()] + conflict + query[m.end():]
 
 
@@ -299,12 +306,17 @@ def _convert_now(query: str) -> str:
 
 
 _PK_CACHE: dict = {}
+_TABLE_PKS = {
+    "user_profile_info": ("user_id",),
+    "user_mistral_api_keys": ("user_id",),
+    "user_knowledge_states": ("user_id", "knowledge_id"),
+}
 
 
-def _guess_pk(table: Optional[str]) -> Optional[str]:
+def _guess_pk(table: Optional[str]) -> Optional[tuple]:
     if not table:
         return None
-    return "id"
+    return _TABLE_PKS.get(table, ("id",))
 
 
 def convert_query(query: str) -> str:
@@ -312,6 +324,7 @@ def convert_query(query: str) -> str:
     q = query
     q = _convert_show_tables(q)
     q = _convert_backticks(q)
+    q = _convert_reserved_tables(q)
     q = _convert_group_concat(q)
     q = _convert_timestampdiff(q)
     q = _convert_if(q)
@@ -327,8 +340,9 @@ def convert_query(query: str) -> str:
 # Curseur compatible aiomysql
 # ---------------------------------------------------------------------------
 class _PgCursor:
-    def __init__(self, conn: asyncpg.Connection):
+    def __init__(self, conn: asyncpg.Connection, as_dict: bool = False):
         self._conn = conn
+        self._as_dict = as_dict
         self._result: Any = None
         self._rows: list = []
         self._idx = 0
@@ -338,19 +352,35 @@ class _PgCursor:
     async def execute(self, query: str, args: Any = None) -> None:
         pg_query = convert_query(query)
         params = list(args) if args else []
-        if re.match(r"\s*INSERT\b", pg_query, re.IGNORECASE) and "RETURNING" not in pg_query.upper():
-            self._result = await self._conn.fetch(pg_query, *params)
-        else:
-            self._result = await self._conn.fetch(pg_query, *params)
-        self._rows = [dict(r) for r in self._result]
+        insert_m = re.match(r"\s*INSERT\s+INTO\s+\"?(\w+)\"?", pg_query, re.IGNORECASE)
+        is_insert = insert_m is not None
+        has_returning = "RETURNING" in pg_query.upper()
+        self._lastrowid = None
+        if is_insert and not has_returning:
+            stripped = pg_query.rstrip()
+            semicolon = ";" if stripped.endswith(";") else ""
+            pg_query = stripped.rstrip(";").rstrip() + " RETURNING *" + semicolon
+        self._result = await self._conn.fetch(pg_query, *params)
+        self._rows = [dict(r) if self._as_dict else tuple(r) for r in self._result]
         self._idx = 0
         self.rowcount = len(self._rows) if self._rows else 0
+        if is_insert and self._result:
+            record = self._result[0]
+            keys = list(record.keys())
+            table = insert_m.group(1)
+            candidates = list(_guess_pk(table) or ()) + [key for key in keys if key.endswith("_id")]
+            for column in candidates:
+                if column in keys:
+                    value = record[column]
+                    if isinstance(value, int):
+                        self._lastrowid = value
+                        break
 
     async def executemany(self, query: str, args_seq: Any) -> None:
         pg_query = convert_query(query)
         await self._conn.executemany(pg_query, [list(a) for a in args_seq])
 
-    async def fetchone(self) -> Optional[dict]:
+    async def fetchone(self) -> Optional[Any]:
         if self._idx < len(self._rows):
             row = self._rows[self._idx]
             self._idx += 1
@@ -370,10 +400,6 @@ class _PgCursor:
     @property
     def lastrowid(self) -> Optional[int]:
         return self._lastrowid
-
-    async def _fetch_lastval(self) -> Optional[int]:
-        row = await self._conn.fetchrow("SELECT LASTVAL() AS v")
-        return row["v"] if row else None
 
     async def close(self) -> None:
         pass
@@ -395,7 +421,8 @@ class _PooledPgConnection:
         self._pool = pool
 
     def cursor(self, cursor_factory: Any = None) -> _PgCursor:
-        return _PgCursor(self._conn)
+        as_dict = getattr(cursor_factory, "__name__", None) == "DictCursor"
+        return _PgCursor(self._conn, as_dict=as_dict)
 
     async def execute_script(self, sql: str) -> None:
         """Exécute un script SQL multi-instructions (DDL, etc.).

@@ -202,8 +202,15 @@ async def create_user(
                     raise ValueError("Ce nom d'utilisateur est déjà utilisé.")
             raise ValueError("Utilisateur déjà existant.")
         except Exception as e:
-            print(e)
             await conn.rollback()
+            if getattr(e, "sqlstate", None) == "23505":
+                message = str(e).lower()
+                if "email" in message:
+                    raise ValueError("Cet email est déjà utilisé.")
+                if "name" in message or "username" in message:
+                    raise ValueError("Ce nom d'utilisateur est déjà utilisé.")
+                raise ValueError("Utilisateur déjà existant.")
+            print(e)
             raise
 
 
