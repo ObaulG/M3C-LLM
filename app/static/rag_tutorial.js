@@ -88,7 +88,7 @@ async function launchRAGRequest(){
 		const headers = {
 			'Content-Type': 'application/json',
 		};
-		const response = await fetch("http://localhost:8000/api/query/rag/tutorial", {
+		const response = await fetch("/api/query/rag/tutorial", {
 			method: 'POST',
 			headers: headers,
 			body: JSON.stringify(params)

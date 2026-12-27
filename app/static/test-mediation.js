@@ -1,10 +1,10 @@
 
 // utilise chatFunctions.js
 
-const API_URL_RAG = 'http://localhost:8000/api/query/rag';
-const API_URL_DOCUMENTS = 'http://localhost:8000/api/documents';
-const API_URL_MESSAGE = 'http://localhost:8000/api/sessions/questions/message/'
-const API_URL_SESSION_INIT = 'http://localhost:8000/api/sessions/questions/init';
+const API_URL_RAG = '/api/query/rag';
+const API_URL_DOCUMENTS = '/api/documents';
+const API_URL_MESSAGE = '/api/sessions/questions/message/'
+const API_URL_SESSION_INIT = '/api/sessions/questions/init';
 let currentDocument = null;
 
 // horodatage du dernier affichage d'une question, pour mesurer le temps de lecture
@@ -141,7 +141,7 @@ async function selectDocument(docId, resId) {
     currentDocument = docId;
 
     // Charger le PDF
-    const pdfUrl = `http://localhost:8000/get_pdf/by_id?resource_id=${resId}`;
+    const pdfUrl = `/get_pdf/by_id?resource_id=${resId}`;
     loadPDF(pdfUrl);
 
     showPriorReadWidget(resId, 'question_session.html');
