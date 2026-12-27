@@ -26,6 +26,7 @@ def create_client(
     async_mode: bool = False,
     extra_body: dict = {},
     instructor_mode: instructor.Mode = instructor.Mode.TOOLS,
+    api_key: Optional[str] = None,
 ) -> Union[Instructor, AsyncInstructor]:
     """
     Crée et retourne un client configuré avec Instructor.
@@ -35,6 +36,8 @@ def create_client(
         model: Le nom du modèle (obligatoire pour google).
         async_mode: Si True, retourne un client asynchrone.
         extra_body: paramètres complémentaires indiqués à la création du client.
+        api_key: Clé API à utiliser. Si None, la clé est lue depuis les
+            variables d'environnement (MISTRAL_API_KEY ou GEMINI_API_KEY).
     Returns:
         Une instance de Instructor ou AsyncInstructor.
 
@@ -48,7 +51,7 @@ def create_client(
             instructor_mode = instructor.Mode.MISTRAL_TOOLS
         elif instructor_mode == instructor.Mode.JSON:
             instructor_mode = instructor.Mode.MISTRAL_STRUCTURED_OUTPUTS
-        return _create_mistral_client(async_mode, instructor_mode)
+        return _create_mistral_client(async_mode, instructor_mode, api_key=api_key)
     elif provider == "ollama":
         return _create_ollama_client(async_mode, extra_body, instructor_mode)
     elif provider == "google" or provider == "gemini":
@@ -153,9 +156,9 @@ def _patch_mistral_completions(client, async_mode: bool = False):
     return client
 
 
-def _create_mistral_client(async_mode: bool, instructor_mode) -> Union[Instructor, AsyncInstructor]:
+def _create_mistral_client(async_mode: bool, instructor_mode, api_key: Optional[str] = None) -> Union[Instructor, AsyncInstructor]:
     """Crée un client Mistral."""
-    MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY")
+    MISTRAL_API_KEY = api_key or os.getenv("MISTRAL_API_KEY")
     if not MISTRAL_API_KEY:
         raise HTTPException(
             status_code=500,

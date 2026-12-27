@@ -1,11 +1,10 @@
-import os
 import time
 import logging
-from typing import Dict, Optional, List, Literal
+from dataclasses import dataclass
+from typing import Dict, Optional, List, Literal, Union
 
-from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_mistralai import ChatMistralAI
+from atomic_agents import BasicChatInputSchema, BasicChatOutputSchema
+from atomic_agents.context import ChatHistory
 from pydantic import BaseModel, Field
 import rank_bm25
 import database
@@ -21,9 +20,13 @@ except ImportError:
     from app.chunking_strategies import content_collection_name
 
 try:
-    from app.pricing import compute_cost_eur, usage_from_langchain_message
+    from app.agents.chat_agent import get_chat_agent
+    from app.agents.instructor_factory import create_client
+    from app.pricing import compute_cost_eur, usage_from_mistral_completion
 except ImportError:
-    from pricing import compute_cost_eur, usage_from_langchain_message
+    from agents.chat_agent import get_chat_agent
+    from agents.instructor_factory import create_client
+    from pricing import compute_cost_eur, usage_from_mistral_completion
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +59,18 @@ class RAGSource(BaseModel):
     score_cossim: Optional[float] = Field(default=None, description="Score de similarité cosinus obtenu")
     score_bm25: Optional[float] = Field(default=None, description="Score BM25 obtenu")
     metadata: dict = Field(..., description="Métadonnées du document (titre, source, etc.)")
+
+
+@dataclass
+class LLMResponse:
+    """Réponse d'un LLM, quel que soit le fournisseur.
+
+    Expose les attributs `content` et `usage_metadata` consommés par l'API,
+    dans la même forme que ceux du message LangChain utilisé auparavant :
+    usage_metadata = {"input_tokens", "output_tokens", "total_tokens"}.
+    """
+    content: str
+    usage_metadata: Optional[dict] = None
 
 class RAGPipeline:
 
@@ -91,8 +106,8 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
         logger.info("\n" + "=" * 60)
         logger.info("INITIALISATION RAG v1 (BASIQUE)")
         logger.info("=" * 60)
-        self.dict_llm: dict[str, BaseChatModel] = {}
-        self._init_llm_instances(load_local=load_local)
+        self.dict_clients: dict[str, object] = {}
+        self._init_llm_clients(load_local=load_local)
         
         self.embedder = get_embedder_instance(embedder_name)
 
@@ -109,7 +124,7 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
                            prompt: str,
                            model: str,
                            api_key: Optional[str] = None,
-                           **kwargs) -> tuple[BaseMessage, float, float, Optional[dict]]:
+                           **kwargs) -> tuple[LLMResponse, float, float, Optional[dict]]:
         """Asynchronously queries a language model (LLM) with a given prompt and returns its response along with processing time.
 
         Args:
@@ -119,8 +134,8 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
                       These can include parameters like temperature, max_tokens, etc.
 
         Returns:
-            tuple[BaseMessage, float, float, Optional[dict]]:
-                - BaseMessage: The response object returned by the language model.
+            tuple[LLMResponse, float, float, Optional[dict]]:
+                - LLMResponse: The response object returned by the language model.
                 - float: The processing time (in seconds) taken by the LLM to generate the response.
                 - float: The estimated energy consumption of the LLM request (local only) in Wh.
                 - dict: Consommation réelle et coût estimé de la requête
@@ -150,7 +165,7 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
                         specified_document_id: Optional[int]=None,
                         chunking_strategy_id: Optional[int]=None,
                         api_key: Optional[str] = None,
-                        **kwargs) -> tuple[BaseMessage, List[RAGSource], float, Optional[float], Optional[dict]]:
+                        **kwargs) -> tuple[LLMResponse, List[RAGSource], float, Optional[float], Optional[dict]]:
         """
         if preprocess_data does not contain the keys final_prompt and sources,
         then this function executes the preprocess.
@@ -173,47 +188,62 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
         return answer, sources, total_time, consumed_energy_Wh, usage_info
 
 
-    def _init_llm_instances(self, load_local:bool = False):
-        MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY")
-        GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+    def _init_llm_clients(self, load_local:bool = False):
+        """Initialise les clients Instructor (AtomicAgents) par modèle.
+
+        Les clients sont créés en mode asynchrone et réutilisés entre les
+        requêtes ; un agent AtomicAgent frais est construit par appel dans
+        _invoke_llm afin de ne pas partager d'historique entre utilisateurs.
+        """
         for model_name in MISTRAL_MODELS:
             try:
-                llm = ChatMistralAI(
-                    model_name=model_name,
-                    api_key=MISTRAL_API_KEY,
-                    temperature=0.7
+                self.dict_clients[model_name] = create_client(
+                    "mistral", model_name, async_mode=True
                 )
-                self.dict_llm[model_name] = llm
                 logger.info(f"Modèle Mistral '{model_name}' initialisé avec succès.")
             except Exception as e:
                 logger.error(f"Erreur lors de l'initialisation du modèle Mistral '{model_name}': {e}")
 
         for model_name in GEMINI_MODELS:
             try:
-                from langchain_google_genai import ChatGoogleGenerativeAI
-                llm = ChatGoogleGenerativeAI(
-                    model=model_name,
-                    api_key=GEMINI_API_KEY,
+                self.dict_clients[model_name] = create_client(
+                    "google", model_name, async_mode=True
                 )
-                self.dict_llm[model_name] = llm
                 logger.info(f"Modèle Gemini '{model_name}' initialisé avec succès.")
             except Exception as e:
                 logger.error(f"Erreur lors de l'initialisation du modèle Gemini '{model_name}': {e}")
 
         if not load_local:
             return
-        from langchain_ollama import ChatOllama
         for model_name in OLLAMA_MODELS:
             try:
-                llm = ChatOllama(
-                    model=model_name,
-                    temperature=0.7,
-                    base_url="http://localhost:11434"  # URL par défaut de l'API Ollama
+                self.dict_clients[model_name] = create_client(
+                    "ollama", model_name, async_mode=True
                 )
-                self.dict_llm[model_name] = llm
                 logger.info(f"Modèle Ollama '{model_name}' initialisé avec succès.")
             except Exception as e:
                 logger.error(f"Erreur lors de l'initialisation du modèle Ollama '{model_name}': {e}")
+
+    def _get_provider_for_model(self, model: str) -> str:
+        if model in MISTRAL_MODELS:
+            return "mistral"
+        if model in GEMINI_MODELS:
+            return "google"
+        return "ollama"
+
+    def _get_client_for_model(self, model: str, api_key: Optional[str] = None):
+        """Retourne le client Instructor pour un modèle.
+
+        Si une clé API personnelle est fournie pour un modèle Mistral, un
+        client temporaire est créé avec cette clé au lieu de la clé serveur.
+        """
+        if api_key and model in MISTRAL_MODELS:
+            return create_client("mistral", model, async_mode=True, api_key=api_key)
+        if model not in self.dict_clients:
+            self.dict_clients[model] = create_client(
+                self._get_provider_for_model(model), model, async_mode=True
+            )
+        return self.dict_clients[model]
 
     def _get_prompt_embeddings(self, prompt: str, api_key: Optional[str] = None) -> list[float]:
         """
@@ -518,9 +548,9 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
         return await asyncio.gather(*[_one_strategy(sid) for sid in chunking_strategy_ids])
 
 
-    async def _invoke_llm(self, model: str, prompt, api_key: Optional[str] = None) -> tuple[AIMessage, float, float, Optional[dict]]:
+    async def _invoke_llm(self, model: str, prompt: Union[str, list], api_key: Optional[str] = None) -> tuple[LLMResponse, float, float, Optional[dict]]:
         """
-        Encapsule ainvoke, en ajoutant le temps d'execution.
+        Encapsule l'appel à l'agent AtomicAgents, en ajoutant le temps d'execution.
         Accepte soit un prompt string, soit une liste de messages (pour l'historique).
         Si `api_key` est fourni, un client LLM temporaire est créé avec cette clé
         (clé personnelle de l'utilisateur) au lieu de la clé interne du serveur.
@@ -542,20 +572,26 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
                 logger.warning("Monitoring GPU indisponible: %s", e)
                 track_gpu_energy = False
 
-        # Si prompt est une liste (messages avec historique), l'utiliser directement
-        # Sinon, traiter comme un simple prompt string
-        llm = self.dict_llm[model]
-        if api_key and model in MISTRAL_MODELS and hasattr(llm, 'api_key'):
-            # Créer une copie du modèle avec la clé de l'utilisateur
-            llm = llm.model_copy(update={"api_key": api_key})
-        try :
+        client = self._get_client_for_model(model, api_key=api_key)
+        # Un agent et un historique vierges par appel : pas de fuite de
+        # conversation entre requêtes/utilisateurs.
+        agent = get_chat_agent(
+            model,
+            provider=self._get_provider_for_model(model),
+            client=client,
+            history=ChatHistory(),
+        )
+        try:
             if isinstance(prompt, list):
-                answer = await llm.ainvoke(prompt)
+                response = await self._run_with_history(agent, prompt)
             else:
-                answer = await llm.ainvoke(prompt)
-            logger.debug(answer)
+                response = await agent.run_async(
+                    BasicChatInputSchema(chat_message=prompt)
+                )
+            logger.debug(response)
         except Exception as e:
             logger.error("Exception: %s", e)
+            raise
 
         elapsed_time = time.time() - start
         logger.debug("finished in %s", elapsed_time)
@@ -566,17 +602,55 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
             except Exception as e:
                 logger.warning("Lecture énergie GPU impossible: %s", e)
 
-        usage_info = self._extract_usage_and_cost(model, answer)
+        raw_completion = getattr(response, "_raw_response", None)
+        usage_info = self._extract_usage_and_cost(model, raw_completion)
+        answer = LLMResponse(
+            content=response.chat_message,
+            usage_metadata=self._build_usage_metadata(usage_info),
+        )
         return answer, elapsed_time, consumed_energy, usage_info
 
-    def _extract_usage_and_cost(self, model: str, answer) -> Optional[dict]:
+    async def _run_with_history(self, agent, messages: list):
+        """Exécute l'agent avec une liste de messages {"role", "content"}.
+
+        Tous les messages sauf le dernier sont chargés dans l'historique de
+        l'agent ; le dernier est passé comme entrée utilisateur de run_async.
         """
-        Extrait la consommation réelle de la réponse LangChain (tokens d'entrée,
-        en cache et de sortie) et calcule le coût estimé en euros pour le modèle
-        donné. Retourne None si aucune information d'usage n'est disponible.
+        history = agent.history
+        for message in messages[:-1]:
+            role = message.get("role", "user")
+            content = message.get("content", "")
+            if role == "assistant":
+                history.add_message(role, BasicChatOutputSchema(chat_message=content))
+            else:
+                history.add_message(role, BasicChatInputSchema(chat_message=content))
+        last = messages[-1]
+        return await agent.run_async(
+            BasicChatInputSchema(chat_message=last.get("content", ""))
+        )
+
+    @staticmethod
+    def _build_usage_metadata(usage_info: Optional[dict]) -> Optional[dict]:
+        """Construit le usage_metadata au format {"input_tokens", "output_tokens", "total_tokens"}."""
+        if not usage_info:
+            return None
+        input_tokens = usage_info.get("input_tokens") or 0
+        output_tokens = usage_info.get("output_tokens") or 0
+        return {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens,
+        }
+
+    def _extract_usage_and_cost(self, model: str, raw_completion) -> Optional[dict]:
+        """
+        Extrait la consommation réelle de la completion brute renvoyée par le
+        fournisseur (tokens d'entrée, en cache et de sortie) et calcule le coût
+        estimé en euros pour le modèle donné. Retourne None si aucune
+        information d'usage n'est disponible.
         """
         try:
-            usage = usage_from_langchain_message(answer)
+            usage = usage_from_mistral_completion(raw_completion)
             if usage is None:
                 return None
             cost_detail = compute_cost_eur(

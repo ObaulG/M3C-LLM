@@ -11,14 +11,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from auth_middleware import install_auth_middleware
-from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, Field, ConfigDict
 from dotenv import load_dotenv
 
 import database
 import auth
 from indexing.services import download_pdf
-from rag_pipeline import RAGPipeline, RAGSource
+from rag_pipeline import RAGPipeline, RAGSource, LLMResponse
 from dependencies import RagPipelineDep
 from agents.answer_evaluator_agent import get_evaluator_agent
 from agents.instructor_factory import MISTRAL_MODELS, GOOGLE_MODELS
@@ -766,7 +765,7 @@ async def query_compare(request: QueryRequest, rag_pipeline: RagPipelineDep,
         ) for model in request.models
     ]
     answers = await asyncio.gather(*tasks)
-    # rag_pipeline.query_simple gives a BaseMessage, but we want a QueryResponse.
+    # rag_pipeline.query_simple gives an LLMResponse, but we want a QueryResponse.
     # so we must build it
     # request contains all the models used and
     # _build_query_simple_response takes request.models[0]
@@ -947,7 +946,7 @@ def _usage_cost_metadata(usage_info: Optional[dict]) -> dict:
 
 
 async def _persist_chatbot_message_async(request: QueryRequest,
-                                          answer: BaseMessage,
+                                          answer: LLMResponse,
                                           total_time: float,
                                           consumed_energy_Wh: float,
                                           user_id: Optional[int],
@@ -993,7 +992,7 @@ async def _persist_chatbot_message_async(request: QueryRequest,
 
 
 async def _build_query_simple_response(request: QueryRequest,
-                                 answer: BaseMessage,
+                                 answer: LLMResponse,
                                  total_time: float,
                                  consumed_energy_Wh: float,
                                  usage_info: Optional[dict] = None,
@@ -1018,7 +1017,7 @@ async def _build_query_simple_response(request: QueryRequest,
     logger.info(f"[{datetime.now().isoformat()}] Réponse générée")
     return response
 async def _build_query_rag_response(request: QueryRequest,
-                              answer: BaseMessage,
+                              answer: LLMResponse,
                               retrieval_results: list[RAGSource],
                               total_time: float,
                               consumed_energy_Wh: float,
