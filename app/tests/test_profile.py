@@ -75,8 +75,8 @@ class TestProfileQueries(unittest.IsolatedAsyncioTestCase):
         self.assertIn("HAVING COUNT(DISTINCT o.id) > 0 OR COALESCE(uit.weight, 0) > 0", theme_query)
 
         knowledge_query = next(query for query in queries if "entities_json" in query)
-        self.assertIn("jsonb_agg(", knowledge_query)
-        self.assertIn("jsonb_build_object(", knowledge_query)
+        self.assertIn("json_agg(", knowledge_query)
+        self.assertIn("json_build_object(", knowledge_query)
         self.assertNotIn("JSON_ARRAYAGG", knowledge_query)
         self.assertNotIn("JSON_OBJECT", knowledge_query)
 

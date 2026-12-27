@@ -18,11 +18,11 @@ Conversion automatique des spécificités MySQL :
     INSERT IGNORE INTO t        → INSERT INTO t ... ON CONFLICT DO NOTHING
     ON DUPLICATE KEY UPDATE     → ON CONFLICT (pk) DO UPDATE SET col = EXCLUDED.col
     GROUP_CONCAT(x SEPARATOR s) → STRING_AGG(x, s)
-    GROUP_CONCAT(DISTINCT x)    → STRING_AGG(DISTINCT x, ', ')
+    GROUP_CONCAT(DISTINCT x)    → STRING_AGG(DISTINCT x, ',')
     TIMESTAMPDIFF(SECOND,a,b)   → EXTRACT(EPOCH FROM (b - a))::int
     IF(cond, a, b)              → CASE WHEN cond THEN a ELSE b END
     NOW()                       → CURRENT_TIMESTAMP
-    JSON_ARRAYAGG / JSON_OBJECT → jsonb_agg / jsonb_build_object
+    JSON_ARRAYAGG / JSON_OBJECT → json_agg / json_build_object
     LIMIT x, y                  → LIMIT y OFFSET x
     SHOW TABLES                 → SELECT table_name FROM information_schema.tables ...
 
@@ -145,7 +145,7 @@ def _convert_group_concat(query: str) -> str:
             separator = sep_m.group(1)[1:-1].replace("''", "'")
             expr = inner[: sep_m.start()].strip().rstrip(",").strip()
         else:
-            separator = ", "
+            separator = ","
             expr = inner.strip()
         distinct = ""
         if expr.upper().startswith("DISTINCT "):
@@ -338,9 +338,9 @@ def _convert_now(query: str) -> str:
 
 def _convert_json_functions(query: str) -> str:
     replacements = (
-        (r"\bJSON_ARRAYAGG\s*\(", "jsonb_agg("),
-        (r"\bJSON_OBJECT\s*\(", "jsonb_build_object("),
-        (r"\bJSON_ARRAY\s*\(", "jsonb_build_array("),
+        (r"\bJSON_ARRAYAGG\s*\(", "json_agg("),
+        (r"\bJSON_OBJECT\s*\(", "json_build_object("),
+        (r"\bJSON_ARRAY\s*\(", "json_build_array("),
     )
     for pattern, replacement in replacements:
         query = re.sub(pattern, replacement, query, flags=re.IGNORECASE)

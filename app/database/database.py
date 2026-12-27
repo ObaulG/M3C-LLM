@@ -2650,8 +2650,8 @@ async def update_question_and_answers(
                         break
             else:
                 await cur.execute(
-                    "SELECT content FROM text_question_answers WHERE question_id = %s AND is_correct = TRUE LIMIT 1",
-                    (question_id,)
+                    "SELECT content FROM text_question_answers WHERE question_id = %s AND is_correct = %s LIMIT 1",
+                    (question_id, True)
                 )
                 answer_row = await cur.fetchone()
                 if answer_row:
@@ -3342,12 +3342,13 @@ async def record_knowledge_items_evaluation_observations(
                     """
                     INSERT INTO observations
                         (user_id, observation_type, specific_type, timestamp, context, confidence, is_raw)
-                    VALUES (%s, 'evaluative', 'knowledge_item_evaluation', CURRENT_TIMESTAMP, %s, %s, TRUE)
+                    VALUES (%s, 'evaluative', 'knowledge_item_evaluation', CURRENT_TIMESTAMP, %s, %s, %s)
                     """,
                     (
                         obs_user_id[:100],
                         json.dumps(context),
                         relevance,
+                        True,
                     ),
                 )
                 observation_id = cur.lastrowid
@@ -3620,9 +3621,9 @@ async def record_profile_visibility_consent(
                 """
                 INSERT INTO observations
                     (user_id, observation_type, specific_type, timestamp, context, confidence, is_raw)
-                VALUES (%s, 'declarative', 'profile_visibility_consent', CURRENT_TIMESTAMP, %s, 1.0, TRUE)
+                VALUES (%s, 'declarative', 'profile_visibility_consent', CURRENT_TIMESTAMP, %s, 1.0, %s)
                 """,
-                (str(user_id)[:100], json.dumps(context)),
+                (str(user_id)[:100], json.dumps(context), True),
             )
             observation_id = cur.lastrowid
             await cur.execute(
@@ -3722,9 +3723,9 @@ async def record_knowledge_declaration(
                 """
                 INSERT INTO observations
                     (user_id, observation_type, specific_type, timestamp, context, confidence, is_raw)
-                VALUES (%s, 'declarative', 'knowledge_declaration', CURRENT_TIMESTAMP, %s, 0.6, TRUE)
+                VALUES (%s, 'declarative', 'knowledge_declaration', CURRENT_TIMESTAMP, %s, 0.6, %s)
                 """,
-                (user_id[:100], json.dumps(context)),
+                (user_id[:100], json.dumps(context), True),
             )
             observation_id = cur.lastrowid
 
@@ -3892,9 +3893,9 @@ async def record_document_prior_read_declaration(
                 """
                 INSERT INTO observations
                     (user_id, observation_type, specific_type, timestamp, context, confidence, is_raw)
-                VALUES (%s, 'declarative', 'document_prior_read', CURRENT_TIMESTAMP, %s, 0.6, TRUE)
+                VALUES (%s, 'declarative', 'document_prior_read', CURRENT_TIMESTAMP, %s, 0.6, %s)
                 """,
-                (user_id[:100], json.dumps(context)),
+                (user_id[:100], json.dumps(context), True),
             )
             observation_id = cur.lastrowid
 
@@ -4138,18 +4139,18 @@ async def get_all_questions_for_indexing() -> List[Dict]:
                 SELECT
                     q.question_id,
                     q.content,
-                    GROUP_CONCAT(DISTINCT tc.document_id) as document_ids,
+                    GROUP_CONCAT(DISTINCT CONCAT(tc.document_id, '')) as document_ids,
                     q.status,
                     q.difficulty_level,
                     q.created_at,
                     qa.content as main_answer
                 FROM text_questions q
-                LEFT JOIN text_question_answers qa ON q.question_id = qa.question_id AND qa.is_correct = TRUE
+                LEFT JOIN text_question_answers qa ON q.question_id = qa.question_id AND qa.is_correct = %s
                 LEFT JOIN text_question_chunks qc ON q.question_id = qc.question_id
                 LEFT JOIN text_chunks tc ON qc.chunk_id = tc.id
                 WHERE q.status IN ('generated', 'validated', 'pending')
                 GROUP BY q.question_id, q.content, q.status, q.difficulty_level, q.created_at, qa.content
-            """)
+            """, (True,))
             rows = await cur.fetchall()
 
             return [
@@ -4612,8 +4613,8 @@ async def delete_question_answer(answer_id: int) -> bool:
             if is_correct:
                 # Récupérer la nouvelle réponse principale (si elle existe)
                 await cur.execute(
-                    "SELECT content FROM text_question_answers WHERE question_id = %s AND is_correct = TRUE LIMIT 1",
-                    (question_id,)
+                    "SELECT content FROM text_question_answers WHERE question_id = %s AND is_correct = %s LIMIT 1",
+                    (question_id, True)
                 )
                 new_main_answer = await cur.fetchone()
 

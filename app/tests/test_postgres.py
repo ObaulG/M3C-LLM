@@ -93,6 +93,12 @@ class TestQueryConversion(unittest.TestCase):
         self.assertNotIn("SEPARATOR", converted)
         self.assertNotIn("GROUP_CONCAT", converted)
 
+    def test_group_concat_uses_mysql_default_separator(self):
+        converted = postgres.convert_query(
+            "SELECT GROUP_CONCAT(DISTINCT CONCAT(tc.document_id, '')) FROM text_chunks tc"
+        )
+        self.assertIn("STRING_AGG(DISTINCT CONCAT(tc.document_id, ''), ',')", converted)
+
     def test_json_functions_are_converted(self):
         query = """
             SELECT JSON_ARRAYAGG(JSON_OBJECT('id', ki.id, 'name', ki.name)),
@@ -100,8 +106,8 @@ class TestQueryConversion(unittest.TestCase):
             FROM knowledge_items ki
         """
         converted = postgres.convert_query(query)
-        self.assertIn("jsonb_agg(jsonb_build_object('id', ki.id, 'name', ki.name))", converted)
-        self.assertIn("jsonb_build_array('a', 'b')", converted)
+        self.assertIn("json_agg(json_build_object('id', ki.id, 'name', ki.name))", converted)
+        self.assertIn("json_build_array('a', 'b')", converted)
         self.assertNotIn("JSON_ARRAYAGG", converted)
         self.assertNotIn("JSON_OBJECT", converted)
 
