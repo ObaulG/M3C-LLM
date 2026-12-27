@@ -308,21 +308,14 @@ async def initialize_database(app: FastAPI):
     sql_file_path = Path("app/database/sql_tables_scripts/user_knowledge_model.sql")
     sql = sql_file_path.read_text(encoding="utf-8")
     async with await get_db_connection() as conn:
-        async with conn.cursor() as cursor:
-            await cursor.execute(sql)
-            while await cursor.nextset():
-                pass
+        await conn.execute_script(sql)
 
-        await conn.commit()
     # Tables des retours utilisateurs sur les réponses du chatbot
     feedback_sql_path = Path("app/database/sql_tables_scripts/chatbot_feedback.sql")
     feedback_sql = feedback_sql_path.read_text(encoding="utf-8")
     async with await get_db_connection() as conn:
-        async with conn.cursor() as cursor:
-            await cursor.execute(feedback_sql)
-            while await cursor.nextset():
-                pass
-        await conn.commit()
+        await conn.execute_script(feedback_sql)
+
     logger.info("Tables vérifiées")
 # === ENDPOINTS ===
 @app.get("/", tags=["Root"])

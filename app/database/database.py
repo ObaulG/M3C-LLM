@@ -137,6 +137,14 @@ class _PooledConnection:
             if not conn.closed:
                 pool.release(conn)
 
+    async def execute_script(self, sql: str) -> None:
+        """Exécute un script SQL multi-instructions (DDL, etc.)."""
+        async with self._conn.cursor() as cursor:
+            await cursor.execute(sql)
+            while await cursor.nextset():
+                pass
+        await self._conn.commit()
+
     def __getattr__(self, name):
         attr = getattr(self._conn, name)
         if asyncio.iscoroutinefunction(attr):
