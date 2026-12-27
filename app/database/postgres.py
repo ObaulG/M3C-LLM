@@ -397,6 +397,14 @@ class _PooledPgConnection:
     def cursor(self, cursor_factory: Any = None) -> _PgCursor:
         return _PgCursor(self._conn)
 
+    async def execute_script(self, sql: str) -> None:
+        """Exécute un script SQL multi-instructions (DDL, etc.).
+
+        Utilise asyncpg.Connection.execute() qui supporte plusieurs
+        instructions séparées par des points-virgules.
+        """
+        await self._conn.execute(sql)
+
     async def commit(self) -> None:
         pass
 
