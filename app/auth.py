@@ -154,9 +154,9 @@ async def create_user(
                 await cur.execute(
                     """
                     INSERT INTO user (name, email, password_hash, role, is_active, created)
-                    VALUES (%s, %s, %s, %s, TRUE, NOW())
+                    VALUES (%s, %s, %s, %s, %s, NOW())
                     """,
-                    (username, email, password_hash, role),
+                    (username, email, password_hash, role, True),
                 )
 
                 user_id = cur.lastrowid
