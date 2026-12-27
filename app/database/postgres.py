@@ -464,6 +464,83 @@ def _convert_text_id_parameters(query: str, params: list) -> list:
     return converted
 
 
+_INTEGER_PARAMETER_COLUMNS = {
+    "document_id",
+    "resource_id",
+    "item_id",
+    "knowledge_id",
+    "theme_id",
+    "entity_id",
+    "question_id",
+    "answer_id",
+    "property_id",
+    "strategy_id",
+    "observation_id",
+    "reference_id",
+    "owner_id",
+    "parent_id",
+}
+_INTEGER_ID_TABLES = {
+    "text_documents",
+    "resource",
+    "media",
+    "value",
+    "knowledge_items",
+    "themes",
+    "entities",
+    "user",
+    "observations",
+    "llm_interpretations",
+    "user_model_history",
+}
+
+
+def _convert_integer_id_parameters(query: str, params: list) -> list:
+    converted = list(params)
+    aliases = {}
+    keywords = {"WHERE", "ON", "GROUP", "ORDER", "LIMIT", "LEFT", "RIGHT", "INNER", "OUTER", "CROSS", "SET", "VALUES", "RETURNING"}
+    for match in re.finditer(
+        r"\b(?:FROM|JOIN|UPDATE|INTO)\s+`?(\w+)`?(?:\s+(?:AS\s+)?(\w+))?",
+        query,
+        re.IGNORECASE,
+    ):
+        table = match.group(1)
+        alias = match.group(2)
+        if alias and alias.upper() not in keywords:
+            aliases[alias] = table
+        else:
+            aliases[table] = table
+
+    columns = "|".join(sorted(_INTEGER_PARAMETER_COLUMNS | {"id"}, key=len, reverse=True))
+    pattern = re.compile(
+        rf"\b(?P<column>(?:\w+\.)?(?:{columns}))\s*=\s*%s"
+        rf"|%s\s*=\s*(?P<reverse>(?:\w+\.)?(?:{columns}))\b",
+        re.IGNORECASE,
+    )
+    for match in pattern.finditer(query):
+        column = match.group("column") or match.group("reverse")
+        column_name = column.rsplit(".", 1)[-1].lower()
+        if column_name == "id":
+            qualifier = column.rsplit(".", 1)[0] if "." in column else None
+            if qualifier:
+                is_integer = aliases.get(qualifier) in _INTEGER_ID_TABLES
+            else:
+                is_integer = bool(set(aliases.values()) & _INTEGER_ID_TABLES)
+        else:
+            is_integer = column_name in _INTEGER_PARAMETER_COLUMNS
+        if not is_integer:
+            continue
+        placeholder = match.start() + match.group(0).index("%s")
+        index = query[:placeholder].count("%s")
+        if index >= len(converted) or not isinstance(converted[index], str):
+            continue
+        try:
+            converted[index] = int(converted[index])
+        except ValueError:
+            pass
+    return converted
+
+
 def convert_query(query: str) -> str:
     """Convertit une requête MySQL en requête PostgreSQL compatible asyncpg."""
     q = query
@@ -501,6 +578,7 @@ class _PgCursor:
 
     async def execute(self, query: str, args: Any = None) -> None:
         params = _convert_text_id_parameters(query, list(args) if args else [])
+        params = _convert_integer_id_parameters(query, params)
         pg_query = convert_query(query)
         insert_m = re.match(r"\s*INSERT\s+INTO\s+\"?(\w+)\"?", pg_query, re.IGNORECASE)
         is_insert = insert_m is not None
