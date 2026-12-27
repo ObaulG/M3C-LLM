@@ -9,10 +9,70 @@ from typing import Optional
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .registry import get_embedder_list, get_embedders
-from app.embedders import get_embedder_instance
+from .BaseEmbedder import BaseEmbedder
+from app.embedders import get_embedder_instance, get_default_embedder
 from datetime import datetime
 
 router = APIRouter(prefix="/api/embedders", tags=["Embedders"])
+
+
+def get_prompt_embedder(embedder_name: Optional[str] = None, api_key: Optional[str] = None) -> BaseEmbedder:
+    """Retourne l'embedder à utiliser pour embedder les prompts utilisateur.
+
+    Args:
+        embedder_name: Nom de l'embedder dans le registre. Si None, l'embedder
+            par défaut est utilisé.
+        api_key: Clé API Mistral personnelle (utilisateur). Si fournie avec un
+            MistralEmbedder, un embedder temporaire est créé avec cette clé
+            au lieu de la clé serveur.
+
+    Returns:
+        Une instance de BaseEmbedder.
+
+    Raises:
+        ValueError: Si aucun embedder n'est disponible.
+    """
+    if embedder_name:
+        embedder = get_embedder_instance(embedder_name)
+    else:
+        embedder = get_default_embedder()
+    if embedder is None:
+        raise ValueError(
+            "Aucun embedder disponible : vérifiez MISTRAL_API_KEY ou config/embedders/."
+        )
+    if api_key and hasattr(embedder, "_api_key"):
+        from .api.MistralEmbedder import MistralEmbedder
+        embedder = MistralEmbedder(api_key=api_key, model=embedder.model, dimension=embedder.dimension)
+    return embedder
+
+
+def create_prompt_embedding(prompt: str,
+                            embedder_name: Optional[str] = None,
+                            api_key: Optional[str] = None,
+                            embedder: Optional[BaseEmbedder] = None) -> List[float]:
+    """Crée l'embedding d'un prompt (question utilisateur).
+
+    Args:
+        prompt: Le texte à embedder.
+        embedder_name: Nom de l'embedder à utiliser (défaut si None).
+        api_key: Clé API personnelle optionnelle (clé utilisateur).
+        embedder: Instance d'embedder déjà construite. Si fournie, embedder_name
+            et api_key sont ignorés (évite de recréer l'instance).
+
+    Returns:
+        Le vecteur d'embedding du prompt.
+
+    Raises:
+        ValueError: Si la création de l'embedding échoue.
+    """
+    if embedder is None:
+        embedder = get_prompt_embedder(embedder_name, api_key)
+    try:
+        if hasattr(embedder, "embed"):
+            return embedder.embed(prompt)
+        return embedder.embed_query(prompt)
+    except Exception as e:
+        raise ValueError(f"Erreur lors de la transformation du prompt en embeddings : {e}")
 
 
 @router.get("", 

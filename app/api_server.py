@@ -17,8 +17,8 @@ from dotenv import load_dotenv
 import database
 import auth
 from indexing.services import download_pdf
-from rag_pipeline import RAGPipeline, RAGSource, LLMResponse
-from dependencies import RagPipelineDep
+import rag_pipeline
+from rag_pipeline import RAGSource, LLMResponse
 from agents.answer_evaluator_agent import get_evaluator_agent
 from agents.instructor_factory import MISTRAL_MODELS, GOOGLE_MODELS
 from agents.message_evaluator_agent import get_message_type_agent
@@ -37,9 +37,9 @@ if hasattr(asyncio, 'WindowsSelectorEventLoopPolicy'):
 import uvicorn
 
 import api_visualization
-from api_visualization import router as viz_router, set_rag_pipeline, set_embedding_model
+from api_visualization import router as viz_router, set_embedding_model
 from app.embedders import create_mistral_embedder, get_default_embedder
-from app.embedders.router import router as embedders_router
+from app.embedders.router import router as embedders_router, create_prompt_embedding, get_prompt_embedder
 
 import json
 import uuid
@@ -271,12 +271,11 @@ install_auth_middleware(app)
 # === INITIALISATION DU RAG ===
 def initialize_rag(app: FastAPI):
     """
-    Initialise le pipeline RAG au démarrage du serveur
-    Charge:
-    - L'API key OpenAI depuis .env
-    - La base ChromaDB
-    - L'ontologie
-    - Les modÃ¨les d'embeddings et de reranking
+    Initialise le système RAG au démarrage du serveur.
+
+    Les agents LLM (AtomicAgents) sont créés à la demande à chaque requête :
+    il n'y a plus de pipeline à instancier. On vérifie simplement que
+    l'embedder utilisé pour les prompts est disponible.
     """
     logger.info("\n" + "=" * 60)
     logger.info("Système RAG")
@@ -284,14 +283,12 @@ def initialize_rag(app: FastAPI):
 
     embedder_model_name = "mistral-embed"
     try:
-        pipeline = RAGPipeline(load_local=False, embedder_name=embedder_model_name)
-        app.state.rag_pipeline = pipeline
-        # for api_visualization
-        set_rag_pipeline(pipeline)
-        
+        get_prompt_embedder(embedder_model_name)
+        app.state.rag_initialized = True
+
         # Mettre à jour le nom du modèle d'embedding pour api_visualization
         set_embedding_model(embedder_model_name)
-        
+
         return True
     except Exception as e:
         logger.error(f"\nERREUR lors de l'initialisation du RAG: {e}\n")
@@ -340,9 +337,10 @@ async def health_check():
     Returns:
         HealthResponse avec le statut du serveur
     """
+    rag_initialized = getattr(app.state, "rag_initialized", False)
     return HealthResponse(
-        status="healthy" if getattr(app.state, "rag_pipeline", None) is not None else "unhealthy",
-        rag_initialized=getattr(app.state, "rag_pipeline", None) is not None,
+        status="healthy" if rag_initialized else "unhealthy",
+        rag_initialized=rag_initialized,
         timestamp=datetime.now().isoformat(),
         version="0.1.0"
     )
@@ -386,7 +384,7 @@ async def health_check():
 @app.post("/api/query/simple",
           response_model=QueryResponse,
           tags=["Query"])
-async def query_simple(request: QueryRequest, rag_pipeline: RagPipelineDep,
+async def query_simple(request: QueryRequest,
                       m3c_api_key: Optional[str] = Cookie(default=None),
                       mistral_api_key: Optional[str] = None,
                       authorization: Optional[str] = None,
@@ -467,7 +465,7 @@ async def get_chunking_strategies():
 @app.post("/api/query/rag",
           response_model=QueryResponse,
           tags=["Query"])
-async def query_rag(request: QueryRequest, rag_pipeline: RagPipelineDep,
+async def query_rag(request: QueryRequest,
                    m3c_api_key: Optional[str] = Cookie(default=None),
                    mistral_api_key: Optional[str] = None,
                    authorization: Optional[str] = None,
@@ -497,8 +495,6 @@ async def query_rag(request: QueryRequest, rag_pipeline: RagPipelineDep,
             model=request.models[0],
             k=request.k,
             reranking="bm25+" if request.use_reranking else None,
-            final_prompt=None,
-            sources=None,
             specified_document_id=doc_id,
             chunking_strategy_id=strategy_id,
             api_key=resolved_api_key,
@@ -521,7 +517,7 @@ async def query_rag(request: QueryRequest, rag_pipeline: RagPipelineDep,
 @app.post("/api/query/rag/compare-strategies",
           response_model=QueryCompareResponse,
           tags=["Query"])
-async def query_rag_compare_strategies(request: QueryRequest, rag_pipeline: RagPipelineDep,
+async def query_rag_compare_strategies(request: QueryRequest,
                                        m3c_api_key: Optional[str] = Cookie(default=None),
                                        mistral_api_key: Optional[str] = None,
                                        authorization: Optional[str] = None,
@@ -598,7 +594,7 @@ async def query_rag_compare_strategies(request: QueryRequest, rag_pipeline: RagP
 @app.post("/api/query/rag/tutorial",
           response_model=QueryResponse,
           tags=["Query"])
-async def query_rag_tutorial(request: QueryRequest, rag_pipeline: RagPipelineDep,
+async def query_rag_tutorial(request: QueryRequest,
                              m3c_api_key: Optional[str] = Cookie(default=None),
                              mistral_api_key: Optional[str] = None,
                              authorization: Optional[str] = None,
@@ -619,9 +615,9 @@ async def query_rag_tutorial(request: QueryRequest, rag_pipeline: RagPipelineDep
 
         # On calcule normalement la réponse du RAG
         # QueryResponse
-        response = await query_rag(request, rag_pipeline, m3c_api_key, resolved_api_key)
+        response = await query_rag(request, m3c_api_key, resolved_api_key)
 
-        prompt_embeddings = rag_pipeline._get_prompt_embeddings(request.question, api_key=resolved_api_key)
+        prompt_embeddings = create_prompt_embedding(request.question, api_key=resolved_api_key)
         best_50_chunks = await database.get_top_k_similar_chunks_qdrant(
             prompt_embeddings,
             "LD-mistral-mistral-embed-1024",
@@ -667,7 +663,6 @@ async def api_recommend_questions(
     user_prompt: str,
     document_id: str,
     k: int = 5,
-    rag_pipeline: RagPipelineDep = None,
     mistral_api_key: Optional[str] = None,
     m3c_api_key: Optional[str] = Cookie(default=None),
     authorization: Optional[str] = None,
@@ -703,8 +698,7 @@ async def api_recommend_questions(
         questions = await recommend_questions_for_document(
             user_prompt=user_prompt,
             document_id=document_id,
-            k=k,
-            rag_pipeline=rag_pipeline  # Passer l'instance globale pour éviter la duplication
+            k=k
         )
         
         if not questions:
@@ -731,7 +725,7 @@ async def api_recommend_questions(
 @app.post("/api/query/compare",
           response_model=QueryCompareResponse,
           tags=["Query"])
-async def query_compare(request: QueryRequest, rag_pipeline: RagPipelineDep,
+async def query_compare(request: QueryRequest,
                        m3c_api_key: Optional[str] = Cookie(default=None),
                        mistral_api_key: Optional[str] = None,
                        authorization: Optional[str] = None,
@@ -741,44 +735,52 @@ async def query_compare(request: QueryRequest, rag_pipeline: RagPipelineDep,
     """
     resolved_api_key = await async_require_mistral_api_key(mistral_api_key or x_mistral_api_key, m3c_api_key, authorization)
     time_start = time.time()
-    final_prompt, best_documents, scores = request.question, None, None
+    best_documents = None
     reranking = "bm25+" if request.use_reranking else None
     if request.use_rag:
         try:
             strategy_id = _resolve_single_strategy_id(request)
         except ValueError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-        final_prompt, best_documents = await rag_pipeline.rag_preprocess(prompt=request.question,
-                                                                         reranking=reranking,
-                                                                         k=request.k,
-                                                                         specified_document_id=request.rag_monodocument_id,
-                                                                         chunking_strategy_id=strategy_id,
-                                                                         api_key=resolved_api_key)
+        context, best_documents = await rag_pipeline.rag_preprocess(prompt=request.question,
+                                                                    reranking=reranking,
+                                                                    k=request.k,
+                                                                    specified_document_id=request.rag_monodocument_id,
+                                                                    chunking_strategy_id=strategy_id,
+                                                                    api_key=resolved_api_key)
         logger.info(best_documents)
-    # we keep the query_simple function to get the answer
-    tasks = [
-        rag_pipeline.query_simple(
-            prompt=final_prompt,
-            model=model,
-            api_key=resolved_api_key,
-            k=request.k,
-        ) for model in request.models
-    ]
+        tasks = [
+            rag_pipeline.query_rag(
+                prompt=request.question,
+                model=model,
+                context=context,
+                sources=best_documents,
+                api_key=resolved_api_key,
+            ) for model in request.models
+        ]
+    else:
+        tasks = [
+            rag_pipeline.query_simple(
+                prompt=request.question,
+                model=model,
+                api_key=resolved_api_key,
+            ) for model in request.models
+        ]
     answers = await asyncio.gather(*tasks)
-    # rag_pipeline.query_simple gives an LLMResponse, but we want a QueryResponse.
-    # so we must build it
-    # request contains all the models used and
-    # _build_query_simple_response takes request.models[0]
-    # so we duplicate the models list to keep the list
+    # rag_pipeline retourne un LLMResponse, mais on veut une QueryResponse.
+    # _build_query_simple_response prend request.models[0] : on duplique la
+    # liste des modèles pour conserver la liste complète.
     user_id = auth.user_id_from_token(m3c_api_key)
     responses_list = []
     model_temp_list = request.models[::]
-    for i, (answer, total_time, consumed_energy_Wh, usage_info) in enumerate(answers):
+    for i, result in enumerate(answers):
         # and assign a list with 1 element
         request.models = [model_temp_list[i]]
         if request.use_rag:
-            responses_list.append(await _build_query_rag_response(request, answer, best_documents, total_time, consumed_energy_Wh, user_id))
+            answer, _, total_time, consumed_energy_Wh, usage_info = result
+            responses_list.append(await _build_query_rag_response(request, answer, best_documents, total_time, consumed_energy_Wh, usage_info, user_id))
         else:
+            answer, total_time, consumed_energy_Wh, usage_info = result
             responses_list.append(await _build_query_simple_response(request, answer, total_time, consumed_energy_Wh, usage_info, user_id))
     logger.info(f"[{datetime.now().isoformat()}] Réponses générées pour tous les modÃ¨les")
     return QueryCompareResponse(
@@ -790,7 +792,7 @@ async def query_compare(request: QueryRequest, rag_pipeline: RagPipelineDep,
 @app.post("/api/query/single-doc-rag",
           response_model=QueryResponse,
           tags=["Query"])
-async def query_single_doc_rag(request: QueryRequest, rag_pipeline: RagPipelineDep,
+async def query_single_doc_rag(request: QueryRequest,
                               m3c_api_key: Optional[str] = Cookie(default=None),
                               mistral_api_key: Optional[str] = None,
                               authorization: Optional[str] = None,
@@ -841,8 +843,6 @@ async def query_single_doc_rag(request: QueryRequest, rag_pipeline: RagPipelineD
             specified_document_id=request.rag_monodocument_id,
             chunking_strategy_id=strategy_id,
             reranking="bm25+" if request.use_reranking else None,
-            final_prompt=None,
-            sources=None,
             api_key=resolved_api_key
         )
     except HTTPException:
@@ -913,17 +913,6 @@ async def _get_pdf_by_filename(filename: str):
         return HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur - le PDF n'a pas pu être récupéré:")
-
-async def _rag_preprocess(request: QueryRequest)-> tuple[str, List[RAGSource]]:
-    logger.debug("_rag_preprocess")
-    final_prompt, best_documents = request.question, None, None
-    if request.use_rag:
-        final_prompt, best_documents = await rag_pipeline.rag_preprocess(request.question,
-                                                                request.use_reranking,
-                                                                         request.k,
-                                                                         chunking_strategy_id=request.chunking_strategy_id)
-    return final_prompt, best_documents
-
 
 def _usage_cost_metadata(usage_info: Optional[dict]) -> dict:
     """Construit les métadonnées de consommation et de coût d'une requête

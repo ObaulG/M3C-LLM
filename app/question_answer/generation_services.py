@@ -916,22 +916,18 @@ async def process_question_generation_job(job_id: str):
 async def recommend_questions_for_document(
     user_prompt: str,
     document_id: str,
-    k: int = 5,
-    rag_pipeline=None
+    k: int = 5
 ) -> List[Dict]:
     """
     Recommande les questions les plus pertinentes d'un document par rapport à un prompt utilisateur.
     
     Utilise un agent spécialisé qui récupère toutes les questions du document et les classe
-    par pertinence en utilisant les embeddings du RAG pipeline.
-    
+    par pertinence en utilisant les embeddings fournis par le router des embedders.
+
     Args:
         user_prompt: Le texte de la requête utilisateur
         document_id: L'ID du document (document_id, pas resource_id)
         k: Nombre de questions à retourner (défaut: 5)
-        rag_pipeline: Instance de RAGPipeline à utiliser. Si None, en crée une nouvelle.
-                     Il est fortement recommandé de passer l'instance existante depuis api_server
-                     pour éviter de réinitialiser les modèles LLM et embedders.
     
     Returns:
         Liste de dictionnaires représentant les questions recommandées, avec :
@@ -949,16 +945,9 @@ async def recommend_questions_for_document(
         QuestionRecommenderAgent,
         QuestionRecommendationInput
     )
-    from ..rag_pipeline import RAGPipeline
-    
-    # Si aucun pipeline RAG n'est fourni, en créer un nouveau
-    # WARNING: Cela initialise tous les modèles LLM, ce qui est coûteux
-    if rag_pipeline is None:
-        print("WARNING: Creating new RAGPipeline instance. Consider passing an existing one.")
-        rag_pipeline = RAGPipeline(load_local=False, embedder_name="mistral-embed")
-    
+
     # Créer et exécuter l'agent
-    recommender_agent = QuestionRecommenderAgent(rag_pipeline=rag_pipeline)
+    recommender_agent = QuestionRecommenderAgent()
     
     input_data = QuestionRecommendationInput(
         user_prompt=user_prompt,
