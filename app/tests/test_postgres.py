@@ -77,6 +77,34 @@ class TestQueryConversion(unittest.TestCase):
         self.assertIn('ON CONFLICT ("user_id", "knowledge_id") DO UPDATE SET', converted)
         self.assertIn('GREATEST(score, EXCLUDED."score")', converted)
 
+    def test_group_concat_supports_nested_expressions(self):
+        query = """
+            SELECT GROUP_CONCAT(
+                CONCAT(ot.target_type, ':', ot.target_id, ':', ot.weight)
+                SEPARATOR ','
+            )
+            FROM observation_targets ot
+        """
+        converted = postgres.convert_query(query)
+        self.assertIn(
+            "STRING_AGG(CONCAT(ot.target_type, ':', ot.target_id, ':', ot.weight), ',')",
+            converted,
+        )
+        self.assertNotIn("SEPARATOR", converted)
+        self.assertNotIn("GROUP_CONCAT", converted)
+
+    def test_json_functions_are_converted(self):
+        query = """
+            SELECT JSON_ARRAYAGG(JSON_OBJECT('id', ki.id, 'name', ki.name)),
+                   JSON_ARRAY('a', 'b')
+            FROM knowledge_items ki
+        """
+        converted = postgres.convert_query(query)
+        self.assertIn("jsonb_agg(jsonb_build_object('id', ki.id, 'name', ki.name))", converted)
+        self.assertIn("jsonb_build_array('a', 'b')", converted)
+        self.assertNotIn("JSON_ARRAYAGG", converted)
+        self.assertNotIn("JSON_OBJECT", converted)
+
 
 class TestCursor(unittest.IsolatedAsyncioTestCase):
     async def test_default_cursor_returns_tuples_and_dict_cursor_returns_dicts(self):

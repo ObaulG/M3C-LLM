@@ -22,6 +22,7 @@ Conversion automatique des spécificités MySQL :
     TIMESTAMPDIFF(SECOND,a,b)   → EXTRACT(EPOCH FROM (b - a))::int
     IF(cond, a, b)              → CASE WHEN cond THEN a ELSE b END
     NOW()                       → CURRENT_TIMESTAMP
+    JSON_ARRAYAGG / JSON_OBJECT → jsonb_agg / jsonb_build_object
     LIMIT x, y                  → LIMIT y OFFSET x
     SHOW TABLES                 → SELECT table_name FROM information_schema.tables ...
 
@@ -138,27 +139,57 @@ def _convert_reserved_tables(query: str) -> str:
 
 
 def _convert_group_concat(query: str) -> str:
-    def _repl(m):
-        inner = m.group(1)
+    def convert_inner(inner: str) -> str:
         sep_m = re.search(r"SEPARATOR\s+('(?:[^']|'')*'|\"[^\"]*\")", inner, re.IGNORECASE)
         if sep_m:
-            sep = sep_m.group(1)
-            if sep.startswith("'"):
-                sep = sep[1:-1].replace("''", "'")
+            separator = sep_m.group(1)[1:-1].replace("''", "'")
             expr = inner[: sep_m.start()].strip().rstrip(",").strip()
-            distinct = ""
-            if expr.upper().startswith("DISTINCT "):
-                distinct = "DISTINCT "
-                expr = expr[8:].strip()
-            return f"STRING_AGG({distinct}{expr}, {sep!r})"
+        else:
+            separator = ", "
+            expr = inner.strip()
         distinct = ""
-        expr = inner.strip()
         if expr.upper().startswith("DISTINCT "):
             distinct = "DISTINCT "
             expr = expr[8:].strip()
-        return f"STRING_AGG({distinct}{expr}, ', ')"
+        separator_sql = "'" + separator.replace("'", "''") + "'"
+        return f"STRING_AGG({distinct}{expr}, {separator_sql})"
 
-    return re.sub(r"GROUP_CONCAT\s*\(([^)]*(?:\([^)]*\))?[^)]*)\)", _repl, query, flags=re.IGNORECASE)
+    result = []
+    cursor = 0
+    search_pos = 0
+    while True:
+        match = re.search(r"\bGROUP_CONCAT\s*\(", query[search_pos:], re.IGNORECASE)
+        if not match:
+            result.append(query[cursor:])
+            break
+        start = search_pos + match.start()
+        opening = search_pos + match.end() - 1
+        result.append(query[cursor:start])
+        depth = 1
+        quote = None
+        index = opening + 1
+        while index < len(query) and depth:
+            char = query[index]
+            if quote:
+                if char == quote:
+                    if index + 1 < len(query) and query[index + 1] == quote:
+                        index += 2
+                        continue
+                    quote = None
+            elif char in ("'", '"'):
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            index += 1
+        if depth:
+            result.append(query[start:])
+            break
+        result.append(convert_inner(query[opening + 1:index - 1]))
+        cursor = index
+        search_pos = index
+    return "".join(result)
 
 
 def _convert_timestampdiff(query: str) -> str:
@@ -305,6 +336,17 @@ def _convert_now(query: str) -> str:
     return re.sub(r"\bNOW\s*\(\s*\)", "CURRENT_TIMESTAMP", query, flags=re.IGNORECASE)
 
 
+def _convert_json_functions(query: str) -> str:
+    replacements = (
+        (r"\bJSON_ARRAYAGG\s*\(", "jsonb_agg("),
+        (r"\bJSON_OBJECT\s*\(", "jsonb_build_object("),
+        (r"\bJSON_ARRAY\s*\(", "jsonb_build_array("),
+    )
+    for pattern, replacement in replacements:
+        query = re.sub(pattern, replacement, query, flags=re.IGNORECASE)
+    return query
+
+
 _PK_CACHE: dict = {}
 _TABLE_PKS = {
     "user_profile_info": ("user_id",),
@@ -332,6 +374,7 @@ def convert_query(query: str) -> str:
     q = _convert_insert_ignore(q)
     q = _convert_limit_offset(q)
     q = _convert_now(q)
+    q = _convert_json_functions(q)
     q = _convert_placeholders(q)
     return q
 

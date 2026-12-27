@@ -135,7 +135,7 @@ async def get_profile_stats(user_id: str, conn) -> ProfileStats:
         LEFT JOIN observation_targets ot_knowledge ON o.id = ot_knowledge.observation_id AND ot_knowledge.target_type = 'knowledge'
         LEFT JOIN observation_targets ot_chunk ON o.id = ot_chunk.observation_id AND ot_chunk.target_type = 'chunk'
         LEFT JOIN observation_targets ot_theme ON o.id = ot_theme.observation_id AND ot_theme.target_type = 'theme'
-        LEFT JOIN user_knowledge_states uks ON up.user_id = uks.user_id AND uks.knowledge_id = ot_knowledge.target_id
+        LEFT JOIN user_knowledge_states uks ON up.user_id = uks.user_id AND CONCAT(uks.knowledge_id, '') = ot_knowledge.target_id
         WHERE up.user_id = %s
         GROUP BY up.user_id, up.created_at, up.last_activity_at
     """
@@ -266,15 +266,15 @@ async def get_theme_stats(user_id: str, conn, limit: int = 50) -> List[ThemeStat
                 SELECT 1 FROM observation_targets ot2 
                 WHERE ot2.observation_id = o.id 
                     AND ot2.target_type = 'theme' 
-                    AND ot2.target_id = t.id
+                    AND ot2.target_id = CONCAT(t.id, '')
             )
-        LEFT JOIN observation_targets ot ON o.id = ot.observation_id AND ot.target_type = 'theme' AND ot.target_id = t.id
+        LEFT JOIN observation_targets ot ON o.id = ot.observation_id AND ot.target_type = 'theme' AND ot.target_id = CONCAT(t.id, '')
         LEFT JOIN knowledge_item_themes kit ON t.id = kit.theme_id
         LEFT JOIN knowledge_items ki ON kit.knowledge_id = ki.id
         LEFT JOIN user_knowledge_states uks ON %s = uks.user_id AND uks.knowledge_id = ki.id
         WHERE t.id IS NOT NULL
         GROUP BY t.id, t.name, t.description, uit.weight, uit.confidence
-        HAVING observation_count > 0 OR interest_weight > 0
+        HAVING COUNT(DISTINCT o.id) > 0 OR COALESCE(uit.weight, 0) > 0
         ORDER BY interest_weight DESC, observation_count DESC
         LIMIT %s
     """
