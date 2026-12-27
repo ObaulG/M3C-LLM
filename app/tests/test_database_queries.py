@@ -125,6 +125,25 @@ class TestDatabaseQueries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raw_connection.queries[0][1], (116806,))
         self.assertEqual(raw_connection.queries[1][1], (116806,))
 
+    async def test_pdf_name_query_is_postgres_compatible_and_handles_missing_media(self):
+        raw_connection = FakeConnection()
+        raw_connection.rows = [Record(filename="document.pdf")]
+        connection = postgres._PooledPgConnection(raw_connection, FakePool())
+
+        filename = await database.get_pdf_name_from_resource_id(connection, 116782)
+
+        self.assertEqual(filename, "document.pdf")
+        query, params = raw_connection.queries[0]
+        normalized = " ".join(query.split())
+        self.assertIn("CONCAT(media.storage_id, '.', extension)", normalized)
+        self.assertNotIn('\".\"', normalized)
+        self.assertEqual(params, (116782,))
+
+        raw_connection.rows = []
+        self.assertIsNone(
+            await database.get_pdf_name_from_resource_id(connection, 116782)
+        )
+
     async def test_observation_is_raw_is_converted_by_the_wrapper(self):
         raw_connection = FakeConnection()
         connection = postgres._PooledPgConnection(raw_connection, FakePool())

@@ -902,10 +902,10 @@ async def _get_pdf_by_filename(filename: str):
             }
         )
     except Exception as e:
-        logger.error(f"Erreur lors du téléchargement de {filename}: {str(e)}")
-        return HTTPException(
+        logger.exception(f"Erreur lors du téléchargement de {filename}: {str(e)}")
+        raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Erreur - le PDF n'a pas pu être récupéré:")
+            detail=f"Erreur - le PDF n'a pas pu être récupéré:") from e
 
 def _usage_cost_metadata(usage_info: Optional[dict]) -> dict:
     """Construit les métadonnées de consommation et de coût d'une requête

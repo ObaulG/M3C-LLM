@@ -2150,20 +2150,20 @@ async def get_admin_stats() -> Dict[str, Any]:
 M3C_BASE_URL = "https://m3c.universita.corsica/files/original/"
 
 
-async def get_pdf_name_from_resource_id(conn, resource_id: int) -> str:
+async def get_pdf_name_from_resource_id(conn, resource_id: int) -> Optional[str]:
     """
     Récupère le nom du PDF avec extension du resource_id fourni.
     """
 
     async with conn.cursor() as cur:
         await cur.execute("""
-            SELECT CONCAT(media.storage_id, ".", extension) AS filename
+            SELECT CONCAT(media.storage_id, '.', extension) AS filename
             FROM media
             WHERE item_id=%s and LOWER(extension) = 'pdf'
         """,(resource_id,))
 
-        filename = (await cur.fetchone())[0]
-        return filename
+        row = await cur.fetchone()
+        return row[0] if row else None
 
 async def get_pdf_url_for_resource(resource_id: int) -> Optional[str]:
     """
