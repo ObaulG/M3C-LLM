@@ -55,13 +55,13 @@ class TestDatabaseQueries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, [])
         query, params = raw_connection.queries[0]
         normalized = " ".join(query.split())
-        self.assertEqual(params, (True,))
-        self.assertIn("qa.is_correct = $1", normalized)
+        self.assertEqual(params, ())
+        self.assertIn("qa.is_correct = 1", normalized)
         self.assertIn("STRING_AGG(DISTINCT CONCAT(tc.document_id, ''), ',')", normalized)
         self.assertNotIn("GROUP_CONCAT", normalized)
         self.assertNotIn("= TRUE", normalized)
 
-    async def test_observation_is_raw_is_a_typed_parameter(self):
+    async def test_observation_is_raw_is_converted_by_the_wrapper(self):
         raw_connection = FakeConnection()
         connection = postgres._PooledPgConnection(raw_connection, FakePool())
 
@@ -74,9 +74,8 @@ class TestDatabaseQueries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observation_id, 11)
         query, params = raw_connection.queries[0]
         normalized = " ".join(query.split())
-        self.assertEqual(len(params), 3)
-        self.assertIs(params[2], True)
-        self.assertIn("1.0, $3) RETURNING *", normalized)
+        self.assertEqual(len(params), 2)
+        self.assertIn("1.0, 1) RETURNING *", normalized)
         self.assertNotIn(" TRUE", normalized)
 
 

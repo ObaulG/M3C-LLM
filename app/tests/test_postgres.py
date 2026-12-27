@@ -95,9 +95,43 @@ class TestQueryConversion(unittest.TestCase):
 
     def test_group_concat_uses_mysql_default_separator(self):
         converted = postgres.convert_query(
-            "SELECT GROUP_CONCAT(DISTINCT CONCAT(tc.document_id, '')) FROM text_chunks tc"
+            "SELECT GROUP_CONCAT(DISTINCT tc.document_id) FROM text_chunks tc"
         )
         self.assertIn("STRING_AGG(DISTINCT CONCAT(tc.document_id, ''), ',')", converted)
+
+    def test_target_id_comparisons_are_converted_to_text(self):
+        cases = (
+            (
+                "SELECT * FROM user_knowledge_states uks JOIN observation_targets ot ON uks.knowledge_id = ot.target_id",
+                "CONCAT(uks.knowledge_id, '') = ot.target_id",
+            ),
+            (
+                "SELECT * FROM themes t JOIN observation_targets ot ON ot.target_id = t.id",
+                "ot.target_id = CONCAT(t.id, '')",
+            ),
+        )
+        for query, expected in cases:
+            with self.subTest(query=query):
+                self.assertIn(expected, postgres.convert_query(query))
+
+    def test_having_aliases_are_replaced_only_in_having_clause(self):
+        query = """
+            SELECT COUNT(DISTINCT o.id) AS observation_count,
+                   COALESCE(uit.weight, 0) AS interest_weight
+            FROM observations o
+            HAVING observation_count > 0 OR interest_weight > 0
+            ORDER BY interest_weight DESC
+        """
+        converted = postgres.convert_query(query)
+        self.assertIn("HAVING COUNT(DISTINCT o.id) > 0 OR COALESCE(uit.weight, 0) > 0", converted)
+        self.assertIn("ORDER BY interest_weight DESC", converted)
+
+    def test_smallint_boolean_literals_are_converted_outside_strings(self):
+        query = "SELECT * FROM answers WHERE is_correct = TRUE AND is_raw = FALSE AND note = 'TRUE'"
+        converted = postgres.convert_query(query)
+        self.assertIn("is_correct = 1", converted)
+        self.assertIn("is_raw = 0", converted)
+        self.assertIn("note = 'TRUE'", converted)
 
     def test_json_functions_are_converted(self):
         query = """

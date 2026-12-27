@@ -74,7 +74,7 @@ async def mediation_overview(
                 SELECT t.id AS theme_id, t.name AS theme_name,
                        (SELECT COUNT(DISTINCT o.user_id) FROM observation_targets ot
                          JOIN observations o ON o.id = ot.observation_id
-                         WHERE ot.target_type = 'theme' AND ot.target_id = CONCAT(t.id, '')) AS users_exposed,
+                         WHERE ot.target_type = 'theme' AND ot.target_id = t.id) AS users_exposed,
                        (SELECT COUNT(DISTINCT uks.knowledge_id) FROM user_knowledge_states uks
                          JOIN knowledge_item_themes kit ON kit.knowledge_id = uks.knowledge_id
                          WHERE kit.theme_id = t.id AND uks.status <> 'unknown') AS knowledge_exposed,

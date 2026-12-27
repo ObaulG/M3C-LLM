@@ -22,6 +22,7 @@ Conversion automatique des spécificités MySQL :
     TIMESTAMPDIFF(SECOND,a,b)   → EXTRACT(EPOCH FROM (b - a))::int
     IF(cond, a, b)              → CASE WHEN cond THEN a ELSE b END
     NOW()                       → CURRENT_TIMESTAMP
+    TRUE / FALSE                → 1 / 0 pour les colonnes smallint du schéma
     JSON_ARRAYAGG / JSON_OBJECT → json_agg / json_build_object
     LIMIT x, y                  → LIMIT y OFFSET x
     SHOW TABLES                 → SELECT table_name FROM information_schema.tables ...
@@ -138,6 +139,45 @@ def _convert_reserved_tables(query: str) -> str:
     )
 
 
+def _convert_target_id_comparisons(query: str) -> str:
+    pattern = re.compile(
+        r"\b(?:(?P<target_left>\w+\.target_id)\s*=\s*(?P<other_right>\w+\.\w+)"
+        r"|(?P<other_left>\w+\.\w+)\s*=\s*(?P<target_right>\w+\.target_id))\b",
+        re.IGNORECASE,
+    )
+
+    def replace(match: re.Match) -> str:
+        if match.group("target_left"):
+            target = match.group("target_left")
+            other = match.group("other_right")
+            if other.lower().endswith(".target_id"):
+                return match.group(0)
+            return f"{target} = CONCAT({other}, '')"
+        other = match.group("other_left")
+        target = match.group("target_right")
+        if other.lower().endswith(".target_id"):
+            return match.group(0)
+        return f"CONCAT({other}, '') = {target}"
+
+    return pattern.sub(replace, query)
+
+
+def _convert_having_aliases(query: str) -> str:
+    match = re.search(r"\bHAVING\b", query, re.IGNORECASE)
+    if not match:
+        return query
+    end_match = re.search(r"\bORDER\s+BY\b|\bLIMIT\b|;", query[match.end():], re.IGNORECASE)
+    end = match.end() + end_match.start() if end_match else len(query)
+    clause = query[match.end():end]
+    replacements = {
+        "observation_count": "COUNT(DISTINCT o.id)",
+        "interest_weight": "COALESCE(uit.weight, 0)",
+    }
+    for alias, expression in replacements.items():
+        clause = re.sub(rf"\b{alias}\b", expression, clause, flags=re.IGNORECASE)
+    return query[:match.end()] + clause + query[end:]
+
+
 def _convert_group_concat(query: str) -> str:
     def convert_inner(inner: str) -> str:
         sep_m = re.search(r"SEPARATOR\s+('(?:[^']|'')*'|\"[^\"]*\")", inner, re.IGNORECASE)
@@ -151,6 +191,8 @@ def _convert_group_concat(query: str) -> str:
         if expr.upper().startswith("DISTINCT "):
             distinct = "DISTINCT "
             expr = expr[8:].strip()
+        if not expr.upper().startswith("CONCAT("):
+            expr = f"CONCAT({expr}, '')"
         separator_sql = "'" + separator.replace("'", "''") + "'"
         return f"STRING_AGG({distinct}{expr}, {separator_sql})"
 
@@ -347,6 +389,41 @@ def _convert_json_functions(query: str) -> str:
     return query
 
 
+def _convert_smallint_boolean_literals(query: str) -> str:
+    result = []
+    index = 0
+    quote = None
+    while index < len(query):
+        char = query[index]
+        if quote:
+            result.append(char)
+            if char == quote:
+                if index + 1 < len(query) and query[index + 1] == quote:
+                    result.append(query[index + 1])
+                    index += 2
+                    continue
+                quote = None
+            index += 1
+            continue
+        if char in ("'", '"'):
+            quote = char
+            result.append(char)
+            index += 1
+            continue
+        for literal, replacement in (("TRUE", "1"), ("FALSE", "0")):
+            end = index + len(literal)
+            before_ok = index == 0 or not (query[index - 1].isalnum() or query[index - 1] == "_")
+            after_ok = end <= len(query) and (end == len(query) or not (query[end].isalnum() or query[end] == "_"))
+            if query[index:end].upper() == literal and before_ok and after_ok:
+                result.append(replacement)
+                index = end
+                break
+        else:
+            result.append(char)
+            index += 1
+    return "".join(result)
+
+
 _PK_CACHE: dict = {}
 _TABLE_PKS = {
     "user_profile_info": ("user_id",),
@@ -367,6 +444,8 @@ def convert_query(query: str) -> str:
     q = _convert_show_tables(q)
     q = _convert_backticks(q)
     q = _convert_reserved_tables(q)
+    q = _convert_target_id_comparisons(q)
+    q = _convert_having_aliases(q)
     q = _convert_group_concat(q)
     q = _convert_timestampdiff(q)
     q = _convert_if(q)
@@ -375,6 +454,7 @@ def convert_query(query: str) -> str:
     q = _convert_limit_offset(q)
     q = _convert_now(q)
     q = _convert_json_functions(q)
+    q = _convert_smallint_boolean_literals(q)
     q = _convert_placeholders(q)
     return q
 
