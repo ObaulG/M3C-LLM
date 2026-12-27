@@ -15,19 +15,14 @@ from pydantic import BaseModel, Field
 from database.database import get_db_connection, get_all_documents, get_chunks_for_document, get_chunk_embeddings_with_metadata_qdrant
 from rag_session import RAGSessionManager
 
+try:
+    from app.embedders.router import create_prompt_embedding
+except ImportError:
+    from embedders.router import create_prompt_embedding
+
 import numpy as np
 
 router = APIRouter()
-
-# Global variable to store the rag_pipeline for embedding generation
-# Will be set from api_server after initialization
-RAG_PIPELINE = None
-
-
-def set_rag_pipeline(pipeline):
-    """Set the RAG pipeline reference for embedding generation."""
-    global RAG_PIPELINE
-    RAG_PIPELINE = pipeline
 
 
 # ============================================================================
@@ -59,33 +54,9 @@ def compute_similarity_matrix(embeddings: List[List[float]]) -> List[List[float]
 
 
 async def generate_embedding(text: str) -> List[float]:
-    """Génère l'embedding d'un texte en utilisant le pipeline RAG."""
-    global RAG_PIPELINE
-    
-    if RAG_PIPELINE is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="RAG pipeline not initialized. Cannot generate embeddings."
-        )
-    
+    """Génère l'embedding d'un texte via le router des embedders."""
     try:
-        # Essayer d'utiliser l'embedder directement
-        if hasattr(RAG_PIPELINE, 'embedder'):
-            embedder = RAG_PIPELINE.embedder
-            # Si c'est un BaseEmbedder, utiliser embed()
-            if hasattr(embedder, 'embed'):
-                return embedder.embed(text)
-            # Sinon, utiliser embed_query() pour compatibilité
-            elif hasattr(embedder, 'embed_query'):
-                return embedder.embed_query(text)
-        # Sinon, utiliser la méthode privée
-        elif hasattr(RAG_PIPELINE, '_get_prompt_embeddings'):
-            return RAG_PIPELINE._get_prompt_embeddings(text)
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="RAG pipeline does not have an embedding method"
-            )
+        return create_prompt_embedding(text, embedder_name=EMBEDDING_MODEL_NAME)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -614,8 +585,6 @@ async def create_query_embedding(request: QueryEmbeddingRequest):
         query_id = str(uuid.uuid4())
         embedding = await generate_embedding(request.query)
         model_name = EMBEDDING_MODEL_NAME
-        if RAG_PIPELINE and hasattr(RAG_PIPELINE, 'embedder_name'):
-            model_name = RAG_PIPELINE.embedder_name
         return QueryEmbeddingResponse(
             query_id=query_id,
             query=request.query,

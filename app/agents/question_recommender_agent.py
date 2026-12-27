@@ -2,12 +2,14 @@
 Agent pour recommander les questions les plus pertinentes d'un document.
 
 Cet agent récupère toutes les questions d'un document et les classe par pertinence
-par rapport à un prompt utilisateur en utilisant les embeddings du RAG pipeline.
+par rapport à un prompt utilisateur en utilisant les embeddings fournis par le
+router des embedders (app/embedders/router.py).
 """
 from typing import List, Optional
 import numpy as np
 
 from ..database.database import get_questions_by_document_id, get_db_connection
+from ..embedders.router import create_prompt_embedding
 
 
 class QuestionRecommendationInput:
@@ -61,21 +63,16 @@ class RecommendedQuestionsList:
 class QuestionRecommenderAgent:
     """
     Agent qui recommande les questions les plus pertinentes d'un document
-    par rapport à un prompt utilisateur, en utilisant les embeddings du RAG pipeline.
-    
-    Cet agent n'utilise pas de LLM, uniquement les capacités d'embedding du pipeline RAG
+    par rapport à un prompt utilisateur, en utilisant les embeddings du router
+    des embedders.
+
+    Cet agent n'utilise pas de LLM, uniquement les capacités d'embedding
     pour calculer les similarités entre le prompt et les questions.
     """
-    
-    def __init__(self, rag_pipeline):
-        """
-        Initialise l'agent avec une instance RAGPipeline existante.
-        
-        Args:
-            rag_pipeline: Instance de RAGPipeline partagée. Doit avoir une méthode
-                        _get_prompt_embeddings(prompt) -> List[float]
-        """
-        self.rag_pipeline = rag_pipeline
+
+    def __init__(self):
+        """Initialise l'agent (aucun pipeline partagé n'est nécessaire)."""
+        pass
     
     async def run(self, input_data: QuestionRecommendationInput) -> RecommendedQuestionsList:
         """
@@ -101,7 +98,7 @@ class QuestionRecommenderAgent:
         
         # 2. Embedder le prompt utilisateur
         try:
-            prompt_embedding = self.rag_pipeline._get_prompt_embeddings(input_data.user_prompt)
+            prompt_embedding = create_prompt_embedding(input_data.user_prompt)
         except Exception as e:
             print(f"Erreur lors de l'embedding du prompt: {e}")
             return RecommendedQuestionsList(questions=[])
@@ -115,7 +112,7 @@ class QuestionRecommenderAgent:
                 
             try:
                 # Embedder la question
-                question_embedding = self.rag_pipeline._get_prompt_embeddings(question_text)
+                question_embedding = create_prompt_embedding(question_text)
                 
                 # Calculer la similarité cosinus
                 score = self._cosine_similarity(prompt_embedding, question_embedding)
