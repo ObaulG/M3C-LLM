@@ -25,6 +25,11 @@ try:
 except ImportError:
     from pricing import compute_cost_eur, usage_from_langchain_message
 
+try:
+    from app.torch_monitor import is_load_torch_enabled as _is_load_torch_enabled, get_torch as _get_torch
+except ImportError:
+    from torch_monitor import is_load_torch_enabled as _is_load_torch_enabled, get_torch as _get_torch
+
 logger = logging.getLogger(__name__)
 
 # Listes des modèles (déjà définies)
@@ -531,15 +536,17 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
         logger.debug("calling %s", model)
         consumed_energy = 0
         start = time.time()
-        if model in OLLAMA_MODELS:
-            import torch
+        # Le monitoring GPU (torch/pynvml) n'est actif que si LOAD_TORCH=true,
+        # c'est-à-dire quand les LLM tournent sur le même appareil que le script.
+        track_gpu_energy = model in OLLAMA_MODELS and _is_load_torch_enabled()
+        if track_gpu_energy:
             import pynvml
             pynvml.nvmlInit()
             handle = pynvml.nvmlDeviceGetHandleByIndex(0)
             power = pynvml.nvmlDeviceGetPowerUsage(handle)
             # en mJ
             start_energy = pynvml.nvmlDeviceGetTotalEnergyConsumption(handle)
-        
+
         # Si prompt est une liste (messages avec historique), l'utiliser directement
         # Sinon, traiter comme un simple prompt string
         llm = self.dict_llm[model]
@@ -554,11 +561,13 @@ Votre tâche est de répondre aux questions de manière précise, claire et dét
             logger.debug(answer)
         except Exception as e:
             logger.error("Exception: %s", e)
-        
+
         elapsed_time = time.time() - start
         logger.debug("finished in %s", elapsed_time)
-        if model in OLLAMA_MODELS:
-            torch.cuda.synchronize()
+        if track_gpu_energy:
+            torch = _get_torch()
+            if torch is not None:
+                torch.cuda.synchronize()
             consumed_energy = (pynvml.nvmlDeviceGetTotalEnergyConsumption(handle) - start_energy)/(1000*3600)
             logger.debug(consumed_energy, "Wh")
 

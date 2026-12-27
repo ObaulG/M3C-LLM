@@ -24,6 +24,7 @@ openai==2.32.0
 pandas==3.0.2
 pdfplumber==0.11.7
 protobuf==7.34.1
+psutil
 pynvml
 pysolr
 pydantic==2.13.2
