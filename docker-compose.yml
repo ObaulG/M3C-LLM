@@ -135,6 +135,8 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       # Sauvegarde locale (tables MySQL du projet + collections Qdrant)
       # exécutée à l'arrêt du serveur et/ou périodiquement (app/database/local_backup.py)
+      # LOCAL_BACKUP_ENABLED=false désactive toutes les sauvegardes automatiques
+      LOCAL_BACKUP_ENABLED: ${LOCAL_BACKUP_ENABLED:-true}
       LOCAL_BACKUP_ON_SHUTDOWN: ${LOCAL_BACKUP_ON_SHUTDOWN:-true}
       LOCAL_BACKUP_INTERVAL_SECONDS: ${LOCAL_BACKUP_INTERVAL_SECONDS:-0}
       LOCAL_BACKUP_RETENTION_DAYS: ${LOCAL_BACKUP_RETENTION_DAYS:-30}

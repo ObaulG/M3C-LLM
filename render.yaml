@@ -39,6 +39,8 @@ services:
         sync: false
       - key: SOLR_ENABLED
         value: "0"
+      - key: LOCAL_BACKUP_ENABLED
+        value: "false"
       - key: LOCAL_BACKUP_ON_SHUTDOWN
         value: "false"
       - key: LOCAL_BACKUP_INTERVAL_SECONDS

@@ -193,11 +193,15 @@ async def lifespan(app: FastAPI):
     await initialize_database(app)
     app.state.message_ev_agent = get_message_type_agent("ministral-3b-2512")
 
-    # Sauvegarde périodique locale (MySQL + Qdrant), optionnelle :
+    # Sauvegardes locales (MySQL + Qdrant), optionnelles :
+    # LOCAL_BACKUP_ENABLED=false désactive toutes les sauvegardes automatiques ;
     # LOCAL_BACKUP_INTERVAL_SECONDS > 0 active une sauvegarde toutes les N secondes
+    backups_enabled = os.getenv("LOCAL_BACKUP_ENABLED", "true").lower() in ("1", "true", "yes")
+    if not backups_enabled:
+        logger.info("Sauvegardes locales désactivées (LOCAL_BACKUP_ENABLED=false)")
     backup_task = None
     backup_interval = int(os.getenv("LOCAL_BACKUP_INTERVAL_SECONDS", "0"))
-    if backup_interval > 0:
+    if backups_enabled and backup_interval > 0:
         from database.local_backup import periodic_local_backup
         backup_task = asyncio.create_task(periodic_local_backup(backup_interval))
         logger.info("Sauvegarde locale périodique activée (toutes les %ds)", backup_interval)
@@ -211,7 +215,7 @@ async def lifespan(app: FastAPI):
     logger.info("Sauvegarde terminée.")
 
     # Sauvegarde locale à la fermeture (tables MySQL du projet + collections Qdrant)
-    if os.getenv("LOCAL_BACKUP_ON_SHUTDOWN", "true").lower() in ("1", "true", "yes"):
+    if backups_enabled and os.getenv("LOCAL_BACKUP_ON_SHUTDOWN", "true").lower() in ("1", "true", "yes"):
         logger.info("Sauvegarde locale (MySQL + Qdrant)...")
         try:
             from database.local_backup import backup_local
