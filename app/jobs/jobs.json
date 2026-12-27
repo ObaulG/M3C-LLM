@@ -291588,5 +291588,50 @@
     "total_items": 20,
     "processed_items": 0,
     "id_embeddings_missing": []
+  },
+  "e3384da9-1b45-4123-a883-93de5559ab1b": {
+    "job_id": "e3384da9-1b45-4123-a883-93de5559ab1b",
+    "job_type": "qa-generation",
+    "document_categories": [
+      "validated-documents"
+    ],
+    "status": "completed",
+    "created_at": "2026-12-12T11:16:45.334889",
+    "updated_at": "2026-12-12T11:16:55.836105",
+    "parameters": {
+      "num_questions_per_doc": 1,
+      "model_name": "mistral/ministral-14b-2512",
+      "document_id": 43,
+      "num_answers_per_question": 1,
+      "chunk_id": 3317,
+      "user_prompt": "C'est  un livre de grammaire, donc adapte tes questions pour que ce soit des questions de grammaire.",
+      "start_page": null,
+      "end_page": null,
+      "use_batch": false,
+      "generate_facts": false,
+      "chunking_strategy_id": null
+    },
+    "progress": {
+      "3317f8bd-60b0-4663-ad59-8ec6c1c7ed88": {
+        "chunk_id": "3317f8bd-60b0-4663-ad59-8ec6c1c7ed88",
+        "document_id": "43",
+        "questions_generated": 1,
+        "error": null,
+        "status": "completed"
+      }
+    },
+    "error_message": null,
+    "total_documents": 1,
+    "processed_documents": 1,
+    "errors": [],
+    "token_usage": {
+      "calls": 1,
+      "input_tokens": 864,
+      "output_tokens": 301,
+      "cached_tokens": 0,
+      "total_tokens": 1165,
+      "cost_eur": 0.000198,
+      "cost_available": true
+    }
   }
 }
