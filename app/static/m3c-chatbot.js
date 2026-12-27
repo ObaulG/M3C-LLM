@@ -1,9 +1,9 @@
 // utilise chatFunctions.js
 
-const API_URL_RAG = 'http://localhost:8000/api/query/rag';
-const API_URL_SIMPLE = 'http://localhost:8000/api/query/simple';
-const API_URL_COMPARE = 'http://localhost:8000/api/query/compare';
-const API_URL_RAG_HISTORY = 'http://localhost:8000/api/query/single-doc-rag';
+const API_URL_RAG = '/api/query/rag';
+const API_URL_SIMPLE = '/api/query/simple';
+const API_URL_COMPARE = '/api/query/compare';
+const API_URL_RAG_HISTORY = '/api/query/single-doc-rag';
 
 let chatContainer, questionInput, sendButton, loading, modelSelect, selectedModelsDisplay, selectedDocumentRAG;
 let documents = []; // holds the existing documents informations, filled in loadDocumentsId

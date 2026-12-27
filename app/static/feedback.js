@@ -9,7 +9,7 @@
 //
 // Dépend de chatFunctions.js (getAnonymousUserId).
 
-const API_URL_FEEDBACK = 'http://localhost:8000/api/feedback';
+const API_URL_FEEDBACK = '/api/feedback';
 
 // État courant du widget
 let feedbackPanel = null;
