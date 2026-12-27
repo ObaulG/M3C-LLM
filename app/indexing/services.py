@@ -11,7 +11,6 @@ from typing import Optional, List, Dict, Tuple, Iterator
 from datetime import datetime
 
 import aiohttp
-from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 import database
@@ -167,6 +166,7 @@ async def process_pdf_from_m3c(resource_id: int, chunk_size: int, overlap: int) 
         with open(temp_path, 'wb') as f:
             f.write(pdf_content)
         print("document écrit")
+        from langchain_community.document_loaders import PyPDFLoader
         loader = PyPDFLoader(str(temp_path))
         documents = loader.load()
         

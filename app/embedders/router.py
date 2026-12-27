@@ -6,7 +6,6 @@ import json
 import aiohttp
 from pathlib import Path
 from typing import Optional
-from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .registry import get_embedder_list, get_embedders
@@ -132,6 +131,7 @@ async def _index_from_valid_pdf(
                 with open(temp_path, 'wb') as f:
                     f.write(pdf_content)
                 
+                from langchain_community.document_loaders import PyPDFLoader
                 loader = PyPDFLoader(str(temp_path))
                 documents = loader.load()
                 
