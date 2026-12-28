@@ -49,7 +49,7 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
-
+logging.getLogger("atomic_agents").setLevel(logging.ERROR)
 # Import du router d'indexing
 from indexing.router import router as indexing_router
 
