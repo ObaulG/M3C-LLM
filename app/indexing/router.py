@@ -1,6 +1,7 @@
 """
 Router FastAPI pour la gestion des jobs d'indexation.
 """
+import logging
 from urllib import request
 
 from fastapi import APIRouter, HTTPException, status, Depends, Request
@@ -37,6 +38,8 @@ from .services import process_pdf_indexing_job, split_text_into_chunks
 from database.database import insert_chunks, insert_chunk_embeddings_batch_qdrant
 from .sse_manager import sse_manager
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/admin/documents/index", tags=["Admin", "Indexation"], dependencies=[Depends(require_admin_role)])
 
 
@@ -65,8 +68,8 @@ async def index_existing_documents(request: IndexDocumentsRequest):
     Returns:
         IndexDocumentsResponse avec le résultat de l'indexation
     """
-    print("Requête d'indexation")
-    print(request)
+    logger.info("Requête d'indexation")
+    logger.info("%s", request)
 
     # Vérifier s'il existe un job en cours non terminé (état running
     current_job = get_latest_job_by_type(
@@ -116,7 +119,7 @@ async def index_existing_documents(request: IndexDocumentsRequest):
     current_job_id = current_job["job_id"]
 
 
-    print("current_job_id: ", current_job_id)
+    logger.info("%s %s", "current_job_id: ", current_job_id)
     try:
         # Démarrer le traitement en arrière-plan
         import asyncio as asyncio_mod
@@ -160,7 +163,7 @@ async def index_existing_documents(request: IndexDocumentsRequest):
             timestamp=datetime.now().isoformat()
         )
     except Exception as e:
-        print(f"Erreur job pdf-from-m3c: {e}")
+        logger.error(f'Erreur job pdf-from-m3c: {e}')
         import traceback
 
         traceback.print_exc()
@@ -214,7 +217,7 @@ async def start_indexing_job_endpoint(request: IndexJobRequest):
                 "chunk_overlap": request.chunk_overlap
             }
         )
-        print("job_id: ", job_id)
+        logger.info("%s %s", "job_id: ", job_id)
         asyncio.create_task(process_pdf_indexing_job(
             job_id,
             request.chunk_size,
@@ -244,7 +247,7 @@ async def start_indexing_job_endpoint(request: IndexJobRequest):
         )
         
     except Exception as e:
-        print(f"Erreur démarrage job: {e}")
+        logger.error(f'Erreur démarrage job: {e}')
         import traceback
         traceback.print_exc()
         raise HTTPException(
@@ -310,7 +313,7 @@ async def start_metadata_indexing_job(request: IndexJobRequest):
             parameters=parameters,
             total_items=0 if all_items else None
         )
-        print("metadata job_id: ", job_id)
+        logger.info("%s %s", "metadata job_id: ", job_id)
         asyncio.create_task(process_metadata_indexing_job(
             job_id,
             request.embedder_name,
@@ -341,7 +344,7 @@ async def start_metadata_indexing_job(request: IndexJobRequest):
         )
         
     except Exception as e:
-        print(f"Erreur démarrage job metadata: {e}")
+        logger.error(f'Erreur démarrage job metadata: {e}')
         import traceback
         traceback.print_exc()
         raise HTTPException(
@@ -369,7 +372,7 @@ async def get_job_status(job_id: str):
         return IndexJobStatusResponse(**job)
         
     except Exception as e:
-        print(f"Erreur récupération statut job {job_id}: {e}")
+        logger.error(f'Erreur récupération statut job {job_id}: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la récupération du statut: {str(e)}"
@@ -392,7 +395,7 @@ async def list_indexing_jobs(status_filter: Optional[str] = None):
         )
         
     except Exception as e:
-        print(f"Erreur liste jobs: {e}")
+        logger.error(f'Erreur liste jobs: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la récupération des jobs: {str(e)}"
@@ -430,7 +433,7 @@ async def get_indexed_documents_status():
             count=overview["count"],
         )
     except Exception as e:
-        print(f"Erreur état d'indexation des documents: {e}")
+        logger.error(f"Erreur état d'indexation des documents: {e}")
         import traceback
         traceback.print_exc()
         raise HTTPException(
@@ -455,14 +458,14 @@ async def get_indexing_stats():
     try:
         qdrant_collections = qdrant_client.get_collections().collections
     except Exception as e:
-        print(f"Erreur récupération collections Qdrant: {e}")
+        logger.error(f'Erreur récupération collections Qdrant: {e}')
         qdrant_collections = []
 
     for collection in qdrant_collections:
         try:
             info = qdrant_client.get_collection(collection.name)
         except Exception as e:
-            print(f"Erreur récupération info collection {collection.name}: {e}")
+            logger.error(f'Erreur récupération info collection {collection.name}: {e}')
             continue
 
         vectors_config = info.config.params.vectors
@@ -509,7 +512,7 @@ async def get_indexing_stats():
             if doc.get("content_embedders"):
                 documents["content_indexed_documents"] += 1
     except Exception as e:
-        print(f"Erreur calcul des statistiques de documents: {e}")
+        logger.error(f'Erreur calcul des statistiques de documents: {e}')
 
     return {
         "collections": collections,
@@ -558,7 +561,7 @@ async def cancel_indexing_job(job_id: str):
         )
         
     except Exception as e:
-        print(f"Erreur annulation job {job_id}: {e}")
+        logger.error(f'Erreur annulation job {job_id}: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de l'annulation du job: {str(e)}"

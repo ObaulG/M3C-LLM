@@ -12,6 +12,7 @@ Routes :
 - POST /api/observations-admin/observations (création manuelle)
 - GET  /api/observations-admin/observations (consultation filtrée)
 """
+import logging
 from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -27,6 +28,8 @@ from database.database import (
     create_manual_observation,
     get_manual_observations,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/observations-admin", tags=["Observations Admin"], dependencies=[Depends(require_admin_role)])
 
@@ -129,7 +132,7 @@ async def list_observation_users():
     try:
         return await get_observation_users(conn)
     except Exception as e:
-        print(f"Erreur list_observation_users: {e}")
+        logger.error(f'Erreur list_observation_users: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Erreur lors de la récupération des utilisateurs.",
@@ -152,7 +155,7 @@ async def list_observation_targets(
     try:
         return await get_observation_target_options(conn, target_type, search, limit)
     except Exception as e:
-        print(f"Erreur list_observation_targets: {e}")
+        logger.error(f'Erreur list_observation_targets: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Erreur lors de la récupération des cibles.",
@@ -174,7 +177,7 @@ async def list_observation_chunks(
     try:
         return await get_observation_chunk_options(conn, search, limit)
     except Exception as e:
-        print(f"Erreur list_observation_chunks: {e}")
+        logger.error(f'Erreur list_observation_chunks: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Erreur lors de la récupération des chunks.",
@@ -219,7 +222,7 @@ async def create_observation(request: ManualObservationRequest):
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Erreur create_observation: {e}")
+        logger.error(f'Erreur create_observation: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Erreur lors de l'enregistrement de l'observation.",
@@ -251,7 +254,7 @@ async def list_observations(
             count=len(observations),
         )
     except Exception as e:
-        print(f"Erreur list_observations: {e}")
+        logger.error(f'Erreur list_observations: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Erreur lors de la récupération des observations.",

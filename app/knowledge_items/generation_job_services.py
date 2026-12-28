@@ -1,5 +1,6 @@
 """Services pour la génération de knowledge_items sur l'ensemble des chunks
 d'un document, sous forme de jobs en arrière-plan suivis via app.jobs."""
+import logging
 from typing import Optional, Dict
 
 from app.jobs.manager import (
@@ -8,6 +9,8 @@ from app.jobs.manager import (
     get_jobs_by_type as _get_jobs_by_type,
     update_job as _update_job,
 )
+
+logger = logging.getLogger(__name__)
 
 JOB_TYPE = "ki-generation"
 
@@ -95,7 +98,7 @@ async def process_knowledge_generation_job(job_id: str):
     """
     job = get_knowledge_generation_job(job_id)
     if not job:
-        print(f"Job {job_id} introuvable")
+        logger.warning(f"Job {job_id} introuvable")
         return
 
     update_knowledge_generation_job(job_id=job_id, status="running", processed_documents=0)
@@ -212,7 +215,7 @@ async def process_knowledge_generation_job(job_id: str):
                 "error": None,
             }
         except Exception as e:
-            print(f"Erreur lors de l'extraction des knowledge_items du chunk {chunk_id}: {e}")
+            logger.error(f"Erreur lors de l'extraction des knowledge_items du chunk {chunk_id}: {e}")
             errors.append(f"Chunk {chunk_id}: {e}")
             progress[chunk_id] = {
                 "chunk_id": chunk_id,

@@ -1,6 +1,7 @@
 """
 Router FastAPI pour les requêtes et l'indexation Solr.
 """
+import logging
 import os
 import asyncio
 from typing import Optional, Dict, Any, List
@@ -32,6 +33,8 @@ from .services import (
 core_name = "m3c_shard1_replica_n1"
 # Import du gestionnaire SSE
 from .sse_manager import sse_manager
+
+logger = logging.getLogger(__name__)
 
 
 # Modèle pour la requête Solr
@@ -190,10 +193,10 @@ async def start_solr_indexing_job(request: SolrIndexRequest):
     try:
         try:
             solr = get_solr_connection()
-            print(solr)
+            logger.info("%s", solr)
             solr.ping()
         except Exception as e:
-            print(e)
+            logger.error("Erreur: %s", e)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=f"Impossible de se connecter à Solr: {str(e)}"
@@ -206,7 +209,7 @@ async def start_solr_indexing_job(request: SolrIndexRequest):
         return response
         
     except Exception as e:
-        print(e)
+        logger.error("Erreur: %s", e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors du lancement du job: {str(e)}"

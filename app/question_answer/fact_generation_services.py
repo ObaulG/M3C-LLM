@@ -7,6 +7,7 @@ base sans faits dans text_answer_facts y sont décomposées en affirmations
 atomiques (essentielles/facultatives), en synchrone ou via l'API Batch
 de Mistral (≈ 50% moins cher).
 """
+import logging
 from typing import Dict, List, Optional
 
 from database.database import (
@@ -25,6 +26,8 @@ from app.jobs.manager import (
     get_jobs_by_type as _get_jobs_by_type,
     update_job as _update_job,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def create_fact_generation_job(
@@ -101,7 +104,7 @@ async def process_fact_generation_job(job_id: str):
     """
     job = get_fact_generation_job(job_id)
     if not job:
-        print(f"Job {job_id} introuvable")
+        logger.warning(f'Job {job_id} introuvable')
         return
 
     _update_fact_generation_job(job_id, status="running", processed_documents=0)
@@ -118,7 +121,7 @@ async def process_fact_generation_job(job_id: str):
     answers = await _collect_answers(document_id, start_page, end_page)
     total_answers = len(answers)
     _update_fact_generation_job(job_id, total_documents=total_answers)
-    print(f"{total_answers} réponse(s) sans faits à traiter...")
+    logger.info(f'{total_answers} réponse(s) sans faits à traiter...')
 
     errors = []
     progress = {}
@@ -145,7 +148,7 @@ async def process_fact_generation_job(job_id: str):
         )
 
         def on_batch_poll(phase: str, info: dict):
-            print(f"Batch Mistral {info.get('batch_id')}: statut {info.get('status')}")
+            logger.info(f"Batch Mistral {info.get('batch_id')}: statut {info.get('status')}")
             _update_fact_generation_job(
                 job_id=job_id,
                 status="running",
@@ -175,7 +178,7 @@ async def process_fact_generation_job(job_id: str):
                 errors=[error_msg],
                 error_message=error_msg
             )
-            print(error_msg)
+            logger.error("%s", error_msg)
             return
 
         async with await get_db_connection() as conn:
@@ -232,7 +235,7 @@ async def process_fact_generation_job(job_id: str):
                     ]
                 except Exception as e:
                     error = f"Erreur extraction: {e}"
-                    print(error)
+                    logger.error("%s", error)
                 if answer_facts:
                     await insert_answer_facts(
                         answer_id, answer_facts, conn, model=model_name
@@ -262,5 +265,4 @@ async def process_fact_generation_job(job_id: str):
         errors=errors,
         token_usage=aggregate_token_usage(usage_records),
     )
-    print(f"Job faits {job_id} terminé: {final_status} "
-          f"({processed}/{total_answers} réponses, {facts_saved} faits)")
+    logger.info(f'Job faits {job_id} terminé: {final_status} ({processed}/{total_answers} réponses, {facts_saved} faits)')

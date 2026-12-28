@@ -6,6 +6,7 @@ commentaire libre) et consultation du retour existant pour un message.
 Un message_id ne peut recevoir qu'un seul feedback (contrainte UNIQUE en BDD) :
 en cas de double soumission, la route renvoie 409 Conflict.
 """
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Cookie, HTTPException, status
@@ -17,6 +18,8 @@ from database.chatbot_feedback_db import (
     get_chatbot_feedback,
     chatbot_message_exists,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/feedback", tags=["Feedback"])
 
@@ -111,7 +114,7 @@ async def submit_feedback(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Un retour existe déjà pour ce message.",
             )
-        print(f"Erreur lors de l'insertion du feedback pour {request.message_id}: {e}")
+        logger.error(f"Erreur lors de l'insertion du feedback pour {request.message_id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Erreur lors de l'enregistrement du retour.",

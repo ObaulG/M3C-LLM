@@ -1,6 +1,7 @@
 """
 Services pour la génération de questions sur les documents validés.
 """
+import logging
 import json
 import uuid
 import asyncio
@@ -30,6 +31,8 @@ from app.jobs.manager import (
     get_latest_job as _get_latest_job,
     update_job as _update_job,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -227,7 +230,7 @@ async def get_resource_extracted_text(resource_id: int) -> Optional[str]:
                 
                 return None
     except Exception as e:
-        print(f"Erreur lors de la récupération de extracted_text pour {resource_id}: {e}")
+        logger.error(f'Erreur lors de la récupération de extracted_text pour {resource_id}: {e}')
         return None
 
 
@@ -269,7 +272,7 @@ async def get_chunk_id_for_resource(resource_id: int) -> Optional[str]:
                 
                 return None
     except Exception as e:
-        print(f"Erreur lors de la récupération de chunk_id pour {resource_id}: {e}")
+        logger.error(f'Erreur lors de la récupération de chunk_id pour {resource_id}: {e}')
         return None
 
 
@@ -305,11 +308,11 @@ async def generate_questions_single_answer_for_chunk(
             limits = check_api_limits(model_name, estimated_tokens)
             if not limits.get("can_make_call", True):
                 wait_time = 60
-                print(f"Limite API atteinte, attente de {wait_time}s...")
+                logger.info(f'Limite API atteinte, attente de {wait_time}s...')
                 await asyncio.sleep(wait_time)
                 continue
         except Exception as e:
-            print(f"Erreur vérification limites: {e}")
+            logger.error(f'Erreur vérification limites: {e}')
         try:
             provider, model = tuple(model_name.split("/"))
             agent = qa_single_agent.get_qa_agent(model=model,
@@ -322,25 +325,25 @@ async def generate_questions_single_answer_for_chunk(
                 document=chunk_content,
                 num_questions=num_questions
             )
-            print("Essai de génération :")
+            logger.info("Essai de génération :")
             from agents.token_monitor import monitor_agent_call
             response, usage_info = monitor_agent_call(agent, input_schema)
             if usage_sink is not None:
                 usage_sink.append(usage_info.to_metadata())
             questions_generated = len(response.QA_list) if response else 0
-            print(questions_generated, "questions/réponses générées")
-            print(type(response), response)
+            logger.info("%s %s", questions_generated, "questions/réponses générées")
+            logger.info("%s %s", type(response), response)
             return response, None
         except Exception as e:
             error_msg = str(e)
-            print(error_msg)
+            logger.error("%s", error_msg)
             if "rate limit" in error_msg.lower() or "429" in error_msg:
                 wait_time = min(2 ** attempt, 60)
-                print(f"Rate limit, attente {wait_time}s (tentative {attempt + 1}/{max_retries})")
+                logger.warning(f'Rate limit, attente {wait_time}s (tentative {attempt + 1}/{max_retries})')
                 await asyncio.sleep(wait_time)
                 continue
             else:
-                print("other error: ", error_msg)
+                logger.error("%s %s", "other error: ", error_msg)
                 return None, f"Erreur génération: {error_msg}"
     
     return None, f"Échec après {max_retries} tentatives"
@@ -507,7 +510,7 @@ async def save_qa_list_for_chunk(
                         facts_saved += len(facts)
             except Exception as e:
                 error = f"Erreur extraction faits (question {question_id}): {e}"
-                print(error)
+                logger.error("%s", error)
 
     return questions_saved, facts_saved, error
 
@@ -556,7 +559,7 @@ async def process_question_generation_job_batch(
     usage_records: list = []
 
     def on_batch_poll(phase: str, info: dict):
-        print(f"Batch Mistral {info.get('batch_id')}: statut {info.get('status')}")
+        logger.info(f"Batch Mistral {info.get('batch_id')}: statut {info.get('status')}")
         update_question_generation_job(
             job_id=job_id,
             status="running",
@@ -586,7 +589,7 @@ async def process_question_generation_job_batch(
             errors=[error_msg],
             error_message=error_msg
         )
-        print(error_msg)
+        logger.error("%s", error_msg)
         return
 
     facts_to_generate = []
@@ -692,7 +695,7 @@ async def process_question_generation_job_batch(
         errors=errors,
         token_usage=aggregate_token_usage(usage_records)
     )
-    print(f"Job batch {job_id} terminé: {final_status} ({processed_chunks}/{total_chunks})")
+    logger.info(f'Job batch {job_id} terminé: {final_status} ({processed_chunks}/{total_chunks})')
 
 
 async def process_question_generation_job(job_id: str):
@@ -705,7 +708,7 @@ async def process_question_generation_job(job_id: str):
     """
     job = get_question_generation_job(job_id)
     if not job:
-        print(f"Job {job_id} introuvable")
+        logger.warning(f'Job {job_id} introuvable')
         return
     
     update_question_generation_job(
@@ -751,7 +754,7 @@ async def process_question_generation_job(job_id: str):
                 errors=errors,
                 error_message=f"Chunk {chunk_id} introuvable"
             )
-            print(f"Chunk {chunk_id} introuvable, job {job_id} échoué")
+            logger.error(f'Chunk {chunk_id} introuvable, job {job_id} échoué')
             return
     else:
         # Récupérer tous les chunks des documents validés ou d'un document spécifique,
@@ -774,7 +777,7 @@ async def process_question_generation_job(job_id: str):
             )
             return
     
-    print(f"{total_chunks} chunks à traiter..." + (f" (chunk {chunk_id})" if chunk_id else (f" (document {document_id})" if document_id else "")) + (f" (stratégie {chunking_strategy_id})" if chunking_strategy_id and not chunk_id else ""))
+    logger.info("%s", f"{total_chunks} chunks à traiter..." + (f" (chunk {chunk_id})" if chunk_id else (f" (document {document_id})" if document_id else "")) + (f" (stratégie {chunking_strategy_id})" if chunking_strategy_id and not chunk_id else ""))
 
     _update_job(job_id, total_documents=total_chunks)
 
@@ -804,7 +807,7 @@ async def process_question_generation_job(job_id: str):
                 existing_questions_count = result[0] if result else 0
                 
             if existing_questions_count >= 2:
-                print(f"Chunk {chunk_id} a déjà {existing_questions_count} questions, on saute la génération")
+                logger.info(f'Chunk {chunk_id} a déjà {existing_questions_count} questions, on saute la génération')
                 progress[chunk_id] = {
                     "chunk_id": chunk_id,
                     "document_id": document_id,
@@ -824,7 +827,7 @@ async def process_question_generation_job(job_id: str):
                 continue
         
         try:
-            print(f"Traitement chunk {chunk_id} (doc: {document_id})...")
+            logger.info(f'Traitement chunk {chunk_id} (doc: {document_id})...')
 
             # génération des QA
             # attention : il y a deux agents séparés pour la génération de QA
@@ -905,7 +908,7 @@ async def process_question_generation_job(job_id: str):
         token_usage=aggregate_token_usage(usage_records)
     )
     
-    print(f"Job {job_id} terminé: {final_status} ({processed_chunks}/{total_chunks})")
+    logger.info(f'Job {job_id} terminé: {final_status} ({processed_chunks}/{total_chunks})')
 
 
 # ============================================================================

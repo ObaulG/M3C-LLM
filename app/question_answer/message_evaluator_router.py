@@ -4,6 +4,7 @@ Router FastAPI pour l'évaluation des messages avec message_evaluator_agent.
 Ce router fournit un endpoint pour tester l'agent message_evaluator_agent
 sur des réponses utilisateur et enregistrer les résultats avec évaluation manuelle.
 """
+import logging
 
 import os
 from typing import Optional
@@ -27,6 +28,8 @@ from .message_evaluator_logger import log_message_evaluator_result, get_csv_file
 
 # Import pour accéder à la BDD
 from database.database import get_db_connection, get_question_by_id
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/message-evaluator", tags=["Admin", "Message Evaluator"], dependencies=[Depends(require_admin_role)])
 
@@ -83,14 +86,14 @@ async def evaluate_message_type(request: EvaluateMessageTypeRequest):
             user_message=request.user_answer,
         )
         message_evaluator_agent = get_evaluator_agent()
-        print("envoi de l'appel")
+        logger.info("envoi de l'appel")
         # Appel synchrone à l'agent
         result, usage_info = monitor_agent_call(
             message_evaluator_agent,
             user_input=input_data,
             method="run"
         )
-        print(result)
+        logger.info("%s", result)
         # Vérifier que le résultat est valide
         if not isinstance(result, MessageTypeResult):
             raise HTTPException(

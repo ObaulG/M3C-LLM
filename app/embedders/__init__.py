@@ -18,6 +18,7 @@ Exemple d'utilisation:
     # Accéder au dictionnaire global
     from app.embedders.registry import EMBEDDERS
 """
+import logging
 
 import os
 from pathlib import Path
@@ -74,11 +75,11 @@ def _init_embedders():
                             config["is_default"] = False
                         register_embedder(name, config)
             except (yaml.YAMLError, OSError) as e:
-                print(f"Avertissement: Impossible de charger {config_file}: {e}")
+                logger.warning(f'Avertissement: Impossible de charger {config_file}: {e}')
 
-    print("Embedders disponibles:")
+    logger.info("Embedders disponibles:")
     for embedder in EMBEDDERS.values():
-        print(embedder)
+        logger.info("%s", embedder)
 
 # Initialiser au premier import
 _init_embedders()
@@ -93,6 +94,8 @@ from .factory import (
     get_default_embedder as get_default_embedder_deprecated,
     get_embedder_configs,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     # Registre

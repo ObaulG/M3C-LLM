@@ -389,7 +389,7 @@ async def query_simple(request: QueryRequest,
         )
     resolved_api_key = await async_require_mistral_api_key(mistral_api_key or x_mistral_api_key, m3c_api_key, authorization)
     try:
-        logger.info(f"\n[{datetime.now().isoformat()}] Nouvelle requête: {request.question}\n ModÃ¨le: {request.models[0]}")
+        logger.info(f"\nNouvelle requête: {request.question}\n ModÃ¨le: {request.models[0]}")
         answer, total_time, consumed_energy_Wh, usage_info = await rag_pipeline.query_simple(
             prompt=request.question,
             model=request.models[0],
@@ -398,10 +398,10 @@ async def query_simple(request: QueryRequest,
         # Construire la réponse
         user_id = auth.user_id_from_token(m3c_api_key)
         response = await _build_query_simple_response(request, answer, total_time, consumed_energy_Wh, usage_info, user_id)
-        logger.info(f"[{datetime.now().isoformat()}] Réponse générée")
+        logger.info(f"Réponse générée")
         return response
     except Exception as e:
-        logger.error(f"[{datetime.now().isoformat()}] ERREUR: {str(e)}")
+        logger.error(f"ERREUR: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors du traitement de la requête: {str(e)}"
@@ -476,7 +476,7 @@ async def query_rag(request: QueryRequest,
     logger.debug(f"[DEBUG] header key reçue: len={len(x_mistral_api_key or '')}, prefix={(x_mistral_api_key or '')[:3]!r}")
     resolved_api_key = await async_require_mistral_api_key(mistral_api_key or x_mistral_api_key, m3c_api_key, authorization)
     try:
-        logger.info(f"\n[{datetime.now().isoformat()}] Nouvelle requête: {request.question}")
+        logger.info(f"\nNouvelle requête: {request.question}")
         strategy_id = _resolve_single_strategy_id(request)
 
         # On obtient ici un resource_id, on veut le document_id correspondant
@@ -498,7 +498,7 @@ async def query_rag(request: QueryRequest,
             detail=str(e)
         )
     except Exception as e:
-        logger.error(f"[{datetime.now().isoformat()}] ERREUR: {str(e)}")
+        logger.error(f"ERREUR: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors du traitement de la requête: {str(e)}"
@@ -536,7 +536,7 @@ async def query_rag_compare_strategies(request: QueryRequest,
             detail="Fournir 'chunking_strategy_ids' (liste d'ids de stratégies) pour comparer des stratégies."
         )
     try:
-        logger.info(f"\n[{datetime.now().isoformat()}] Comparaison de stratégies de chunking {strategy_ids}: {request.question}")
+        logger.info(f"\nComparaison de stratégies de chunking {strategy_ids}: {request.question}")
 
         doc_id = request.rag_monodocument_id
         if request.rag_monodocument_id:
@@ -558,7 +558,7 @@ async def query_rag_compare_strategies(request: QueryRequest,
             api_key=resolved_api_key,
         )
     except Exception as e:
-        logger.error(f"[{datetime.now().isoformat()}] ERREUR: {str(e)}")
+        logger.error(f"ERREUR: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors du traitement de la requête: {str(e)}"
@@ -599,7 +599,7 @@ async def query_rag_tutorial(request: QueryRequest,
     """
     resolved_api_key = await async_require_mistral_api_key(mistral_api_key or x_mistral_api_key, m3c_api_key, authorization)
     try:
-        logger.info(f"\n[{datetime.now().isoformat()}] Nouvelle requête RAG tutoriel: {request.question}")
+        logger.info(f"\nNouvelle requête RAG tutoriel: {request.question}")
 
         # On obtient ici un resource_id, on veut le document_id correspondant
         doc_id = request.rag_monodocument_id
@@ -642,7 +642,7 @@ async def query_rag_tutorial(request: QueryRequest,
 
 
     except Exception as e:
-        logger.error(f"[{datetime.now().isoformat()}] ERREUR: {str(e)}")
+        logger.error(f"ERREUR: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Erreur lors du traitement"
@@ -708,7 +708,7 @@ async def api_recommend_questions(
             detail=str(e)
         )
     except Exception as e:
-        logger.error(f"[{datetime.now().isoformat()}] ERREUR dans recommend_questions: {str(e)}")
+        logger.error(f"ERREUR dans recommend_questions: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la recommandation de questions: {str(e)}"
@@ -775,7 +775,7 @@ async def query_compare(request: QueryRequest,
         else:
             answer, total_time, consumed_energy_Wh, usage_info = result
             responses_list.append(await _build_query_simple_response(request, answer, total_time, consumed_energy_Wh, usage_info, user_id))
-    logger.info(f"[{datetime.now().isoformat()}] Réponses générées pour tous les modÃ¨les")
+    logger.info(f"Réponses générées pour tous les modÃ¨les")
     return QueryCompareResponse(
         responses=responses_list,
         timestamp=str(datetime.now().isoformat()),
@@ -817,7 +817,7 @@ async def query_single_doc_rag(request: QueryRequest,
         # list of {"role": "user"|"assistant", "content": "..."}
         session_messages.extend(session.to_messages())
     try:
-        logger.info(f"\n[{datetime.now().isoformat()}] Nouvelle requête single-doc RAG: {request.question}")
+        logger.info(f"\nNouvelle requête single-doc RAG: {request.question}")
         # Ajouter l'historique au prompt si disponible
         prompt_with_history = request.question
         if session_messages:
@@ -841,7 +841,7 @@ async def query_single_doc_rag(request: QueryRequest,
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"[{datetime.now().isoformat()}] ERREUR: {str(e)}")
+        logger.error(f"ERREUR: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors du traitement de la requête: {str(e)}"
@@ -996,7 +996,7 @@ async def _build_query_simple_response(request: QueryRequest,
         },
         timestamp=datetime.now().isoformat()
     )
-    logger.info(f"[{datetime.now().isoformat()}] Réponse générée")
+    logger.info(f"Réponse générée")
     return response
 async def _build_query_rag_response(request: QueryRequest,
                               answer: LLMResponse,
@@ -1042,7 +1042,7 @@ async def _build_query_rag_response(request: QueryRequest,
         },
         timestamp=datetime.now().isoformat()
     )
-    logger.info(f"[{datetime.now().isoformat()}] Réponse générée avec {len(response.sources)} sources")
+    logger.info(f"Réponse générée avec {len(response.sources)} sources")
     return response
 
 def split_text_into_chunks(text: str, chunk_size: int, overlap: int) -> List[str]:
@@ -1081,22 +1081,22 @@ if __name__ == "__main__":
     host = os.getenv("API_HOST", "0.0.0.0")  # 0.0.0.0 pour accepter les connexions externes
     port = int(os.getenv("API_PORT", "8000"))
     reload = False
-    print("\n" + "=" * 60)
-    print("DÃ‰MARRAGE DU SERVEUR API")
-    print("=" * 60)
-    print(f"Host: {host}")
-    print(f"Port: {port}")
-    print(f"Reload: {reload}")
-    print(f"Documentation: http://localhost:{port}/docs")
-    print("=" * 60 + "\n")
-    print("Setting the asyncio event_loop_policy to asyncio.WindowsSelectorEventLoopPolicy")
+    logger.info("%s", "\n" + "=" * 60)
+    logger.info("DÃ‰MARRAGE DU SERVEUR API")
+    logger.info("%s", "=" * 60)
+    logger.info(f'Host: {host}')
+    logger.info(f'Port: {port}')
+    logger.info(f'Reload: {reload}')
+    logger.info(f'Documentation: http://localhost:{port}/docs')
+    logger.info("%s", "=" * 60 + "\n")
+    logger.info("Setting the asyncio event_loop_policy to asyncio.WindowsSelectorEventLoopPolicy")
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    print("Event loop policy:", asyncio.get_event_loop_policy())
-    print("Event loop type:", type(asyncio.get_event_loop()))
-    print("cwd =", os.getcwd())
-    print("exists =", os.path.exists("rag_sessions_csv"))
-    print("absolute =", os.path.abspath("rag_sessions_csv"))
-    print("=" * 60 + "\n")
+    logger.info("%s %s", "Event loop policy:", asyncio.get_event_loop_policy())
+    logger.info("%s %s", "Event loop type:", type(asyncio.get_event_loop()))
+    logger.info("%s %s", "cwd =", os.getcwd())
+    logger.info("%s %s", "exists =", os.path.exists("rag_sessions_csv"))
+    logger.info("%s %s", "absolute =", os.path.abspath("rag_sessions_csv"))
+    logger.info("%s", "=" * 60 + "\n")
     uvicorn.run(
         "api_server:app",
         host=host,

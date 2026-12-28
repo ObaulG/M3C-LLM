@@ -9,6 +9,7 @@ Ce router permet de:
 
 Les sessions sont distinctes des sessions utilisateur (stockées dans la table `sessions`).
 """
+import logging
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request, Depends, status
@@ -36,6 +37,8 @@ from database.database import (
 )
 import auth
 
+
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/question-sessions", tags=["Question Sessions"])
 
 # Rôles autorisés à éditer les sessions
@@ -533,7 +536,7 @@ async def _get_session_candidate_questions(document_id: int, instructions: str, 
             collection_name=collection_name
         )
     except Exception as e:
-        print(f"Erreur lors de la recherche Qdrant des questions candidates: {e}")
+        logger.error(f'Erreur lors de la recherche Qdrant des questions candidates: {e}')
 
     if results:
         candidate_ids = [r["question_id"] for r in results]

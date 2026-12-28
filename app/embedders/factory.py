@@ -3,6 +3,7 @@
 Ce module fournit des fonctions pour instancier des embedders à partir
 de configurations et pour lister les embedders disponibles.
 """
+import logging
 
 import os
 from pathlib import Path
@@ -12,6 +13,8 @@ import yaml
 from .BaseEmbedder import BaseEmbedder
 from .api.MistralEmbedder import MistralEmbedder
 from .local.DockerEmbedder import DockerEmbedder
+
+logger = logging.getLogger(__name__)
 
 configs = []
 
@@ -42,7 +45,7 @@ def get_embedder_configs() -> List[Dict[str, Any]]:
                     config['_path'] = str(config_file)
                     configs.append(config)
         except (yaml.YAMLError, OSError) as e:
-            print(f"Erreur lors du chargement de {config_file}: {e}")
+            logger.error(f'Erreur lors du chargement de {config_file}: {e}')
     
     return configs
 
