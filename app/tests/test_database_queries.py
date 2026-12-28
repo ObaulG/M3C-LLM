@@ -142,6 +142,32 @@ class TestDatabaseQueries(unittest.IsolatedAsyncioTestCase):
         self.assertIn("1.0, 1) RETURNING *", normalized)
         self.assertNotIn(" TRUE", normalized)
 
+    async def test_get_all_text_chunks_binds_filters_as_typed_comparisons(self):
+        raw_connection = FakeConnection()
+        connection = postgres._PooledPgConnection(raw_connection, FakePool())
+
+        await database.get_all_text_chunks(connection, 45)
+        query, params = raw_connection.queries[0]
+        normalized = " ".join(query.split())
+        self.assertEqual(params, (45,))
+        self.assertIn("WHERE tc.document_id = $1", normalized)
+        self.assertNotIn("IS NULL OR", normalized)
+        self.assertNotIn("`", query)
+
+        await database.get_all_text_chunks(connection, 45, 2)
+        query, params = raw_connection.queries[1]
+        normalized = " ".join(query.split())
+        self.assertEqual(params, (45, 2))
+        self.assertIn("WHERE tc.document_id = $1 AND tc.strategy_id = $2", normalized)
+        self.assertNotIn("IS NULL OR", normalized)
+
+        await database.get_all_text_chunks(connection, None)
+        query, params = raw_connection.queries[2]
+        normalized = " ".join(query.split())
+        self.assertEqual(params, ())
+        self.assertNotIn(" WHERE ", normalized)
+        self.assertIn("ORDER BY tc.document_id ASC, tc.num_page ASC, tc.position_in_page ASC", normalized)
+
 
 if __name__ == "__main__":
     unittest.main()
