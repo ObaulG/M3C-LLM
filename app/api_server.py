@@ -50,6 +50,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# atomic_agents émet un WARNING via litellm pour chaque modèle absent de son
+# mapping (ex. gemma-4-31b-it) ; on garde seulement les erreurs.
+logging.getLogger("atomic_agents").setLevel(logging.ERROR)
+
 # Import du router d'indexing
 from indexing.router import router as indexing_router
 
