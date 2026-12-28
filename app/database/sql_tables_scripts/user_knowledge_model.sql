@@ -1,99 +1,32 @@
--- Types ENUM Personnalisés pour PostgreSQL
-DO $$ BEGIN
-    CREATE TYPE entity_type AS ENUM ('person', 'place', 'work', 'event', 'practice', 'other');
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE observation_type AS ENUM ('declarative', 'behavioral', 'evaluative');
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE payload_type AS ENUM ('raw', 'structured', 'processed', 'llm_interpretation');
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE target_type AS ENUM ('knowledge', 'theme', 'entity', 'chunk');
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE detail_level AS ENUM ('beginner', 'intermediate', 'advanced', 'expert');
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE knowledge_status AS ENUM ('unknown', 'encountered', 'developing', 'demonstrated');
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE evidence_type AS ENUM ('profile', 'interest_theme', 'interest_entity', 'knowledge_state');
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE change_type AS ENUM ('profile_update', 'interest_added', 'interest_updated', 'interest_removed',
-                     'knowledge_state_changed', 'model_recalculated');
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
--- Fonction trigger pour mettre à jour updated_at automatiquement
-CREATE OR REPLACE FUNCTION update_updated_at_column()
-RETURNS TRIGGER AS $$
-BEGIN
-    NEW.updated_at = CURRENT_TIMESTAMP;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
 CREATE TABLE IF NOT EXISTS entities (
-    id SERIAL PRIMARY KEY,
+    id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
-    type entity_type NOT NULL,
+    type ENUM('person', 'place', 'work', 'event', 'practice', 'other') NOT NULL,
     description TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
-DROP TRIGGER IF EXISTS trigger_entities_updated_at ON entities;
-CREATE TRIGGER trigger_entities_updated_at
-    BEFORE UPDATE ON entities
-    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
 CREATE TABLE IF NOT EXISTS themes (
-    id SERIAL PRIMARY KEY,
+    id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     description TEXT,
     parent_id INT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (parent_id) REFERENCES themes(id) ON DELETE SET NULL
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (parent_id) REFERENCES themes(id) ON DELETE SET NULL,
+    INDEX idx_themes_parent (parent_id)
 );
 
-DROP TRIGGER IF EXISTS trigger_themes_updated_at ON themes;
-CREATE TRIGGER trigger_themes_updated_at
-    BEFORE UPDATE ON themes
-    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE INDEX IF NOT EXISTS idx_themes_parent ON themes(parent_id);
-
 CREATE TABLE IF NOT EXISTS knowledge_items (
-    id SERIAL PRIMARY KEY,
+    id INT AUTO_INCREMENT PRIMARY KEY,
     proposition TEXT NOT NULL,
     summary VARCHAR(1000),
     is_verified BOOLEAN DEFAULT FALSE,
     verification_notes TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
-
-DROP TRIGGER IF EXISTS trigger_knowledge_items_updated_at ON knowledge_items;
-CREATE TRIGGER trigger_knowledge_items_updated_at
-    BEFORE UPDATE ON knowledge_items
-    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TABLE IF NOT EXISTS knowledge_item_entities (
     knowledge_id INT NOT NULL,
@@ -101,11 +34,10 @@ CREATE TABLE IF NOT EXISTS knowledge_item_entities (
     relevance DECIMAL(5,4) DEFAULT 1.0,
     PRIMARY KEY (knowledge_id, entity_id),
     FOREIGN KEY (knowledge_id) REFERENCES knowledge_items(id) ON DELETE CASCADE,
-    FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
+    FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+    INDEX idx_kie_knowledge (knowledge_id),
+    INDEX idx_kie_entity (entity_id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_kie_knowledge ON knowledge_item_entities(knowledge_id);
-CREATE INDEX IF NOT EXISTS idx_kie_entity ON knowledge_item_entities(entity_id);
 
 CREATE TABLE IF NOT EXISTS knowledge_item_themes (
     knowledge_id INT NOT NULL,
@@ -113,14 +45,13 @@ CREATE TABLE IF NOT EXISTS knowledge_item_themes (
     relevance DECIMAL(5,4) DEFAULT 1.0,
     PRIMARY KEY (knowledge_id, theme_id),
     FOREIGN KEY (knowledge_id) REFERENCES knowledge_items(id) ON DELETE CASCADE,
-    FOREIGN KEY (theme_id) REFERENCES themes(id) ON DELETE CASCADE
+    FOREIGN KEY (theme_id) REFERENCES themes(id) ON DELETE CASCADE,
+    INDEX idx_kit_knowledge (knowledge_id),
+    INDEX idx_kit_theme (theme_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_kit_knowledge ON knowledge_item_themes(knowledge_id);
-CREATE INDEX IF NOT EXISTS idx_kit_theme ON knowledge_item_themes(theme_id);
-
 CREATE TABLE IF NOT EXISTS knowledge_sources (
-    id SERIAL PRIMARY KEY,
+    id INT AUTO_INCREMENT PRIMARY KEY,
     knowledge_id INT NOT NULL,
     chunk_id VARCHAR(255) NOT NULL,
     excerpt TEXT,
@@ -128,12 +59,11 @@ CREATE TABLE IF NOT EXISTS knowledge_sources (
     uri VARCHAR(1000),
     confidence DECIMAL(3,2) DEFAULT 1.0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (knowledge_id) REFERENCES knowledge_items(id) ON DELETE CASCADE
+    FOREIGN KEY (knowledge_id) REFERENCES knowledge_items(id) ON DELETE CASCADE,
+    INDEX idx_ks_knowledge (knowledge_id),
+    INDEX idx_ks_chunk (chunk_id),
+    UNIQUE KEY uk_knowledge_chunk_excerpt (knowledge_id, chunk_id, excerpt(255))
 );
-
-CREATE INDEX IF NOT EXISTS idx_ks_knowledge ON knowledge_sources(knowledge_id);
-CREATE INDEX IF NOT EXISTS idx_ks_chunk ON knowledge_sources(chunk_id);
-CREATE UNIQUE INDEX IF NOT EXISTS uk_knowledge_chunk_excerpt ON knowledge_sources(knowledge_id, chunk_id, md5(excerpt));
 
 CREATE TABLE IF NOT EXISTS knowledge_item_questions (
     knowledge_id INT NOT NULL,
@@ -141,162 +71,135 @@ CREATE TABLE IF NOT EXISTS knowledge_item_questions (
     relevance DECIMAL(5,4) DEFAULT 1.0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (knowledge_id, question_id),
-    FOREIGN KEY (knowledge_id) REFERENCES knowledge_items(id) ON DELETE CASCADE
+    FOREIGN KEY (knowledge_id) REFERENCES knowledge_items(id) ON DELETE CASCADE,
+    INDEX idx_kiq_knowledge (knowledge_id),
+    INDEX idx_kiq_question (question_id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_kiq_knowledge ON knowledge_item_questions(knowledge_id);
-CREATE INDEX IF NOT EXISTS idx_kiq_question ON knowledge_item_questions(question_id);
 
 CREATE TABLE IF NOT EXISTS observations (
-    id BIGSERIAL PRIMARY KEY,
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(100) NOT NULL,
-    observation_type observation_type NOT NULL,
+    observation_type ENUM('declarative', 'behavioral', 'evaluative') NOT NULL,
     specific_type VARCHAR(100) NOT NULL,
     timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    context JSONB NOT NULL,
+    context JSON NOT NULL,
     confidence DECIMAL(3,2) DEFAULT 1.0,
     is_raw BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_observations_user (user_id),
+    INDEX idx_observations_type (observation_type),
+    INDEX idx_observations_specific_type (specific_type),
+    INDEX idx_observations_timestamp (timestamp),
+    INDEX idx_observations_user_timestamp (user_id, timestamp)
 );
-
-CREATE INDEX IF NOT EXISTS idx_observations_user ON observations(user_id);
-CREATE INDEX IF NOT EXISTS idx_observations_type ON observations(observation_type);
-CREATE INDEX IF NOT EXISTS idx_observations_specific_type ON observations(specific_type);
-CREATE INDEX IF NOT EXISTS idx_observations_timestamp ON observations(timestamp);
-CREATE INDEX IF NOT EXISTS idx_observations_user_timestamp ON observations(user_id, timestamp);
 
 CREATE TABLE IF NOT EXISTS observation_payloads (
     observation_id BIGINT NOT NULL,
-    payload_type payload_type NOT NULL,
-    payload JSONB NOT NULL,
-    metadata JSONB,
+    payload_type ENUM('raw', 'structured', 'processed', 'llm_interpretation') NOT NULL,
+    payload JSON NOT NULL,
+    metadata JSON,
     PRIMARY KEY (observation_id, payload_type),
     FOREIGN KEY (observation_id) REFERENCES observations(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS observation_targets (
     observation_id BIGINT NOT NULL,
-    target_type target_type NOT NULL,
+    target_type ENUM('knowledge', 'theme', 'entity', 'chunk') NOT NULL,
     target_id VARCHAR(255) NOT NULL,
     weight DECIMAL(5,4) DEFAULT 1.0,
     PRIMARY KEY (observation_id, target_type, target_id),
-    FOREIGN KEY (observation_id) REFERENCES observations(id) ON DELETE CASCADE
+    FOREIGN KEY (observation_id) REFERENCES observations(id) ON DELETE CASCADE,
+    INDEX idx_ot_observation (observation_id),
+    INDEX idx_ot_target (target_type, target_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_ot_observation ON observation_targets(observation_id);
-CREATE INDEX IF NOT EXISTS idx_ot_target ON observation_targets(target_type, target_id);
-
 CREATE TABLE IF NOT EXISTS llm_interpretations (
-    id SERIAL PRIMARY KEY,
+    id INT AUTO_INCREMENT PRIMARY KEY,
     observation_id BIGINT NOT NULL,
     model_name VARCHAR(100) NOT NULL,
     model_version VARCHAR(50),
     model_provider VARCHAR(50),
     prompt TEXT NOT NULL,
     temperature DECIMAL(5,2),
-    interpretation JSONB NOT NULL,
+    interpretation JSON NOT NULL,
     confidence DECIMAL(3,2) NOT NULL,
     inference_time_ms INT,
     token_count_prompt INT,
     token_count_completion INT,
     total_cost DECIMAL(10,6),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (observation_id) REFERENCES observations(id) ON DELETE CASCADE
+    FOREIGN KEY (observation_id) REFERENCES observations(id) ON DELETE CASCADE,
+    INDEX idx_li_observation (observation_id),
+    INDEX idx_li_model (model_name),
+    INDEX idx_li_created (created_at)
 );
-
-CREATE INDEX IF NOT EXISTS idx_li_observation ON llm_interpretations(observation_id);
-CREATE INDEX IF NOT EXISTS idx_li_model ON llm_interpretations(model_name);
-CREATE INDEX IF NOT EXISTS idx_li_created ON llm_interpretations(created_at);
 
 CREATE TABLE IF NOT EXISTS user_profiles (
     user_id VARCHAR(100) PRIMARY KEY,
-    languages JSONB DEFAULT '[]'::jsonb,
+    languages JSON DEFAULT (JSON_ARRAY()),
     visit_goal TEXT,
-    detail_level detail_level,
-    accessibility_needs JSONB DEFAULT '[]'::jsonb,
-    preferences JSONB,
+    detail_level ENUM('beginner', 'intermediate', 'advanced', 'expert'),
+    accessibility_needs JSON DEFAULT (JSON_ARRAY()),
+    preferences JSON,
     is_active BOOLEAN DEFAULT TRUE,
     profile_visible BOOLEAN NOT NULL DEFAULT TRUE,
     last_activity_at TIMESTAMP NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
-
-DROP TRIGGER IF EXISTS trigger_user_profiles_updated_at ON user_profiles;
-CREATE TRIGGER trigger_user_profiles_updated_at
-    BEFORE UPDATE ON user_profiles
-    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TABLE IF NOT EXISTS user_interests_themes (
     user_id VARCHAR(100) NOT NULL,
     theme_id INT NOT NULL,
     weight DECIMAL(5,4) DEFAULT 0.5,
     confidence DECIMAL(3,2) DEFAULT 0.5,
-    last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, theme_id),
     FOREIGN KEY (user_id) REFERENCES user_profiles(user_id) ON DELETE CASCADE,
-    FOREIGN KEY (theme_id) REFERENCES themes(id) ON DELETE CASCADE
+    FOREIGN KEY (theme_id) REFERENCES themes(id) ON DELETE CASCADE,
+    INDEX idx_uit_user (user_id),
+    INDEX idx_uit_theme (theme_id),
+    INDEX idx_uit_weight (user_id, weight)
 );
-
-DROP TRIGGER IF EXISTS trigger_uit_updated_at ON user_interests_themes;
-CREATE TRIGGER trigger_uit_updated_at
-    BEFORE UPDATE ON user_interests_themes
-    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE INDEX IF NOT EXISTS idx_uit_user ON user_interests_themes(user_id);
-CREATE INDEX IF NOT EXISTS idx_uit_theme ON user_interests_themes(theme_id);
-CREATE INDEX IF NOT EXISTS idx_uit_weight ON user_interests_themes(user_id, weight);
 
 CREATE TABLE IF NOT EXISTS user_interests_entities (
     user_id VARCHAR(100) NOT NULL,
     entity_id INT NOT NULL,
     weight DECIMAL(5,4) DEFAULT 0.5,
     confidence DECIMAL(3,2) DEFAULT 0.5,
-    last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, entity_id),
     FOREIGN KEY (user_id) REFERENCES user_profiles(user_id) ON DELETE CASCADE,
-    FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
+    FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+    INDEX idx_uye_user (user_id),
+    INDEX idx_uye_entity (entity_id),
+    INDEX idx_uye_weight (user_id, weight)
 );
-
-DROP TRIGGER IF EXISTS trigger_uie_updated_at ON user_interests_entities;
-CREATE TRIGGER trigger_uie_updated_at
-    BEFORE UPDATE ON user_interests_entities
-    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE INDEX IF NOT EXISTS idx_uye_user ON user_interests_entities(user_id);
-CREATE INDEX IF NOT EXISTS idx_uye_entity ON user_interests_entities(entity_id);
-CREATE INDEX IF NOT EXISTS idx_uye_weight ON user_interests_entities(user_id, weight);
 
 CREATE TABLE IF NOT EXISTS user_knowledge_states (
     user_id VARCHAR(100) NOT NULL,
     knowledge_id INT NOT NULL,
-    status knowledge_status NOT NULL DEFAULT 'unknown',
+    status ENUM('unknown', 'encountered', 'developing', 'demonstrated') NOT NULL DEFAULT 'unknown',
     score DECIMAL(3,2) DEFAULT 0.0,
     confidence DECIMAL(3,2) DEFAULT 0.5,
     uncertainty DECIMAL(3,2) DEFAULT NULL,
     has_conflict BOOLEAN NOT NULL DEFAULT FALSE,
     last_interaction_at TIMESTAMP NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, knowledge_id),
     FOREIGN KEY (user_id) REFERENCES user_profiles(user_id) ON DELETE CASCADE,
-    FOREIGN KEY (knowledge_id) REFERENCES knowledge_items(id) ON DELETE CASCADE
+    FOREIGN KEY (knowledge_id) REFERENCES knowledge_items(id) ON DELETE CASCADE,
+    INDEX idx_uks_user (user_id),
+    INDEX idx_uks_knowledge (knowledge_id),
+    INDEX idx_uks_status (user_id, status),
+    INDEX idx_uks_score (user_id, score),
+    INDEX idx_uks_conflict (user_id, has_conflict)
 );
-
-DROP TRIGGER IF EXISTS trigger_uks_updated_at ON user_knowledge_states;
-CREATE TRIGGER trigger_uks_updated_at
-    BEFORE UPDATE ON user_knowledge_states
-    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE INDEX IF NOT EXISTS idx_uks_user ON user_knowledge_states(user_id);
-CREATE INDEX IF NOT EXISTS idx_uks_knowledge ON user_knowledge_states(knowledge_id);
-CREATE INDEX IF NOT EXISTS idx_uks_status ON user_knowledge_states(user_id, status);
-CREATE INDEX IF NOT EXISTS idx_uks_score ON user_knowledge_states(user_id, score);
-CREATE INDEX IF NOT EXISTS idx_uks_conflict ON user_knowledge_states(user_id, has_conflict);
 
 CREATE TABLE IF NOT EXISTS model_evidences (
     user_id VARCHAR(100) NOT NULL,
-    evidence_type evidence_type NOT NULL,
+    evidence_type ENUM('profile', 'interest_theme', 'interest_entity', 'knowledge_state') NOT NULL,
     reference_id INT NOT NULL,
     observation_id BIGINT NOT NULL,
     weight DECIMAL(5,4) DEFAULT 1.0,
@@ -304,13 +207,12 @@ CREATE TABLE IF NOT EXISTS model_evidences (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, evidence_type, reference_id, observation_id),
     FOREIGN KEY (user_id) REFERENCES user_profiles(user_id) ON DELETE CASCADE,
-    FOREIGN KEY (observation_id) REFERENCES observations(id) ON DELETE CASCADE
+    FOREIGN KEY (observation_id) REFERENCES observations(id) ON DELETE CASCADE,
+    INDEX idx_me_user (user_id),
+    INDEX idx_me_evidence_type (evidence_type),
+    INDEX idx_me_observation (observation_id),
+    INDEX idx_me_reference (evidence_type, reference_id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_me_user ON model_evidences(user_id);
-CREATE INDEX IF NOT EXISTS idx_me_evidence_type ON model_evidences(evidence_type);
-CREATE INDEX IF NOT EXISTS idx_me_observation ON model_evidences(observation_id);
-CREATE INDEX IF NOT EXISTS idx_me_reference ON model_evidences(evidence_type, reference_id);
 
 CREATE TABLE IF NOT EXISTS user_sessions (
     session_id VARCHAR(100) PRIMARY KEY,
@@ -322,33 +224,32 @@ CREATE TABLE IF NOT EXISTS user_sessions (
     ended_at TIMESTAMP NULL,
     is_active BOOLEAN DEFAULT TRUE,
     duration_seconds INT,
-    metadata JSONB,
-    FOREIGN KEY (user_id) REFERENCES user_profiles(user_id) ON DELETE CASCADE
+    metadata JSON,
+    FOREIGN KEY (user_id) REFERENCES user_profiles(user_id) ON DELETE CASCADE,
+    INDEX idx_sessions_user (user_id),
+    INDEX idx_sessions_started (started_at),
+    INDEX idx_sessions_active (user_id, is_active)
 );
 
-CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_started ON user_sessions(started_at);
-CREATE INDEX IF NOT EXISTS idx_sessions_active ON user_sessions(user_id, is_active);
-
 CREATE TABLE IF NOT EXISTS user_model_history (
-    id BIGSERIAL PRIMARY KEY,
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(100) NOT NULL,
-    change_type change_type NOT NULL,
+    change_type ENUM('profile_update', 'interest_added', 'interest_updated', 'interest_removed',
+                     'knowledge_state_changed', 'model_recalculated') NOT NULL,
     affected_table VARCHAR(50) NOT NULL,
     affected_id INT,
-    old_value JSONB,
-    new_value JSONB,
+    old_value JSON,
+    new_value JSON,
     trigger_observation_id BIGINT,
     changed_by VARCHAR(50),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES user_profiles(user_id) ON DELETE CASCADE,
-    FOREIGN KEY (trigger_observation_id) REFERENCES observations(id) ON DELETE SET NULL
+    FOREIGN KEY (trigger_observation_id) REFERENCES observations(id) ON DELETE SET NULL,
+    INDEX idx_umh_user (user_id),
+    INDEX idx_umh_change_type (change_type),
+    INDEX idx_umh_created (created_at),
+    INDEX idx_umh_trigger_obs (trigger_observation_id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_umh_user ON user_model_history(user_id);
-CREATE INDEX IF NOT EXISTS idx_umh_change_type ON user_model_history(change_type);
-CREATE INDEX IF NOT EXISTS idx_umh_created ON user_model_history(created_at);
-CREATE INDEX IF NOT EXISTS idx_umh_trigger_obs ON user_model_history(trigger_observation_id);
 
 DROP VIEW IF EXISTS user_complete_model;
 CREATE VIEW user_complete_model AS
@@ -364,8 +265,8 @@ SELECT
     up.created_at as profile_created_at,
     up.updated_at as profile_updated_at,
     (
-        SELECT jsonb_agg(
-            jsonb_build_object(
+        SELECT JSON_ARRAYAGG(
+            JSON_OBJECT(
                 'theme_id', uit.theme_id,
                 'theme_name', t.name,
                 'weight', uit.weight,
@@ -378,8 +279,8 @@ SELECT
         WHERE uit.user_id = up.user_id
     ) AS theme_interests,
     (
-        SELECT jsonb_agg(
-            jsonb_build_object(
+        SELECT JSON_ARRAYAGG(
+            JSON_OBJECT(
                 'entity_id', uie.entity_id,
                 'entity_name', e.name,
                 'entity_type', e.type,
@@ -393,8 +294,8 @@ SELECT
         WHERE uie.user_id = up.user_id
     ) AS entity_interests,
     (
-        SELECT jsonb_agg(
-            jsonb_build_object(
+        SELECT JSON_ARRAYAGG(
+            JSON_OBJECT(
                 'knowledge_id', uks.knowledge_id,
                 'proposition', ki.proposition,
                 'summary', ki.summary,
@@ -425,8 +326,8 @@ SELECT
     o.confidence,
     o.context,
     (
-        SELECT jsonb_agg(
-            jsonb_build_object(
+        SELECT JSON_ARRAYAGG(
+            JSON_OBJECT(
                 'payload_type', op.payload_type,
                 'payload', op.payload
             )
@@ -435,8 +336,8 @@ SELECT
         WHERE op.observation_id = o.id
     ) AS payloads,
     (
-        SELECT jsonb_agg(
-            jsonb_build_object(
+        SELECT JSON_ARRAYAGG(
+            JSON_OBJECT(
                 'target_type', ot.target_type,
                 'target_id', ot.target_id,
                 'weight', ot.weight
@@ -459,8 +360,8 @@ SELECT
     ki.summary,
     kit.relevance as theme_relevance,
     (
-        SELECT jsonb_agg(
-            jsonb_build_object(
+        SELECT JSON_ARRAYAGG(
+            JSON_OBJECT(
                 'entity_id', e.id,
                 'entity_name', e.name,
                 'entity_type', e.type,
@@ -472,8 +373,8 @@ SELECT
         WHERE kie.knowledge_id = ki.id
     ) AS related_entities,
     (
-        SELECT jsonb_agg(
-            jsonb_build_object(
+        SELECT JSON_ARRAYAGG(
+            JSON_OBJECT(
                 'chunk_id', ks.chunk_id,
                 'excerpt', ks.excerpt,
                 'page', ks.page,

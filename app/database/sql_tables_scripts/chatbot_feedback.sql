@@ -23,13 +23,12 @@ CREATE TABLE IF NOT EXISTS chatbot_messages (
     k                   INT NULL,
     total_time          FLOAT NULL,                       -- secondes
     consumed_energy_Wh  FLOAT NULL,                       -- modèles locaux uniquement
-    token_usage         JSONB NULL,                       -- {input_tokens, output_tokens, total_tokens}
-    created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    token_usage         JSON NULL,                        -- {input_tokens, output_tokens, total_tokens}
+    created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_cbm_user (user_id, created_at),
+    INDEX idx_cbm_session (session_id),
+    INDEX idx_cbm_created (created_at)
 );
-
-CREATE INDEX IF NOT EXISTS idx_cbm_user ON chatbot_messages(user_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_cbm_session ON chatbot_messages(session_id);
-CREATE INDEX IF NOT EXISTS idx_cbm_created ON chatbot_messages(created_at);
 
 CREATE TABLE IF NOT EXISTS chatbot_message_chunks (
     message_id          VARCHAR(64) NOT NULL,
@@ -38,27 +37,25 @@ CREATE TABLE IF NOT EXISTS chatbot_message_chunks (
     score_cossim        FLOAT NULL,
     score_bm25          FLOAT NULL,
     PRIMARY KEY (message_id, chunk_id),
-    FOREIGN KEY (message_id) REFERENCES chatbot_messages(message_id) ON DELETE CASCADE
+    FOREIGN KEY (message_id) REFERENCES chatbot_messages(message_id) ON DELETE CASCADE,
+    INDEX idx_cbmc_message (message_id),
+    INDEX idx_cbmc_chunk (chunk_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_cbmc_message ON chatbot_message_chunks(message_id);
-CREATE INDEX IF NOT EXISTS idx_cbmc_chunk ON chatbot_message_chunks(chunk_id);
-
 CREATE TABLE IF NOT EXISTS chatbot_feedbacks (
-    feedback_id         BIGSERIAL PRIMARY KEY,
+    feedback_id         BIGINT AUTO_INCREMENT PRIMARY KEY,
     message_id          VARCHAR(64) NOT NULL,
     user_id             VARCHAR(100) NULL,                 -- users.id ou anonymous_id
-    rating_response     SMALLINT NULL,                     -- 1-5 : "La réponse vous convient-elle ?"
-    rating_relevance    SMALLINT NULL,                     -- 1-5 : "Les documents fournis sont-ils pertinents ?"
-    rating_formulation  SMALLINT NULL,                     -- 1-5 : "Êtes-vous satisfait de la formulation ?"
+    rating_response     TINYINT NULL,                     -- 1-5 : "La réponse vous convient-elle ?"
+    rating_relevance    TINYINT NULL,                     -- 1-5 : "Les documents fournis sont-ils pertinents ?"
+    rating_formulation  TINYINT NULL,                     -- 1-5 : "Êtes-vous satisfait de la formulation ?"
     comment             TEXT NULL,                        -- commentaire libre, non modéré
     created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uk_cbf_message UNIQUE (message_id),         -- un seul feedback par message
+    UNIQUE KEY uk_cbf_message (message_id),               -- un seul feedback par message
     FOREIGN KEY (message_id) REFERENCES chatbot_messages(message_id) ON DELETE CASCADE,
+    INDEX idx_cbf_user (user_id, created_at),
+    INDEX idx_cbf_created (created_at),
     CONSTRAINT chk_cbf_rating_response    CHECK (rating_response    IS NULL OR rating_response    BETWEEN 1 AND 5),
     CONSTRAINT chk_cbf_rating_relevance   CHECK (rating_relevance   IS NULL OR rating_relevance   BETWEEN 1 AND 5),
     CONSTRAINT chk_cbf_rating_formulation CHECK (rating_formulation IS NULL OR rating_formulation BETWEEN 1 AND 5)
 );
-
-CREATE INDEX IF NOT EXISTS idx_cbf_user ON chatbot_feedbacks(user_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_cbf_created ON chatbot_feedbacks(created_at);
