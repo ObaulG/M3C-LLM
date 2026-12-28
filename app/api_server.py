@@ -304,19 +304,19 @@ async def initialize_database(app: FastAPI):
     Vérifie l'existence de l'ensemble des tables avant le lancement, et lance la création d'une table qui
     serait absente
     """
+    backend = os.getenv("DB_BACKEND", "mysql").lower()
+    script_suffix = "" if backend == "postgres" else "_mysql"
+    sql_file_paths = [
+        Path(f"app/database/sql_tables_scripts/user_knowledge_model{script_suffix}.sql"),
+        Path(f"app/database/sql_tables_scripts/chatbot_feedback{script_suffix}.sql"),
+    ]
 
-    sql_file_path = Path("app/database/sql_tables_scripts/user_knowledge_model.sql")
-    sql = sql_file_path.read_text(encoding="utf-8")
-    async with await get_db_connection() as conn:
-        await conn.execute_script(sql)
+    for sql_file_path in sql_file_paths:
+        sql = sql_file_path.read_text(encoding="utf-8")
+        async with await get_db_connection() as conn:
+            await conn.execute_script(sql)
 
-    # Tables des retours utilisateurs sur les réponses du chatbot
-    feedback_sql_path = Path("app/database/sql_tables_scripts/chatbot_feedback.sql")
-    feedback_sql = feedback_sql_path.read_text(encoding="utf-8")
-    async with await get_db_connection() as conn:
-        await conn.execute_script(feedback_sql)
-
-    logger.info("Tables vérifiées")
+    logger.info("Tables vérifiées (%s)", backend)
 # === ENDPOINTS ===
 @app.get("/", tags=["Root"])
 async def root():
