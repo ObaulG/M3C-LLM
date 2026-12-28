@@ -1214,17 +1214,28 @@ async def get_all_text_chunks(
     et/ou par stratégie de chunking. Chaque chunk inclut les informations de
     sa stratégie (strategy_id, strategy_name, strategy_method, chunk_size, overlap).
     """
-    async with conn.cursor() as cur:
-        await cur.execute("""
+    where_clauses = []
+    params: list = []
+    if document_id is not None:
+        where_clauses.append("tc.document_id = %s")
+        params.append(document_id)
+    if chunking_strategy_id is not None:
+        where_clauses.append("tc.strategy_id = %s")
+        params.append(chunking_strategy_id)
+
+    query = """
         SELECT tc.id, tc.content, tc.num_page, tc.position_in_page, tc.character_count,
                tc.token_count, tc.document_id, tc.strategy_id,
                s.name, s.method, s.chunk_size, s.overlap
         FROM text_chunks tc
         LEFT JOIN text_chunking_strategies s ON s.id = tc.strategy_id
-        WHERE (%s IS NULL OR tc.document_id = %s)
-          AND (%s IS NULL OR tc.strategy_id = %s)
-        ORDER BY `tc`.`document_id` ASC, `tc`.`num_page` ASC, `tc`.`position_in_page` ASC;
-        """, (document_id, document_id, chunking_strategy_id, chunking_strategy_id))
+    """
+    if where_clauses:
+        query += " WHERE " + " AND ".join(where_clauses)
+    query += " ORDER BY tc.document_id ASC, tc.num_page ASC, tc.position_in_page ASC"
+
+    async with conn.cursor() as cur:
+        await cur.execute(query, tuple(params))
         rows = await cur.fetchall()
         return [{
             "id": row[0],
