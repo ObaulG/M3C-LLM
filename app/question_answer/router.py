@@ -1,6 +1,7 @@
 """
 Router FastAPI pour la génération de questions sur les documents validés.
 """
+import logging
 import asyncio
 from typing import Optional, List
 
@@ -324,7 +325,7 @@ async def get_chunk_questions(chunk_id: str):
         async with await get_db_connection() as conn:
             questions = await get_questions_by_chunk_id(chunk_id, conn, include_answers=True)
     except Exception as e:
-        print(e)
+        logger.error("Erreur: %s", e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la récupération des questions: {str(e)}",
@@ -395,7 +396,7 @@ async def save_question_manually(request: dict):
         )
         
     except Exception as e:
-        print(f"Erreur lors de la sauvegarde de la question: {str(e)}")
+        logger.error(f'Erreur lors de la sauvegarde de la question: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la sauvegarde de la question: {str(e)}"
@@ -492,7 +493,7 @@ async def generate_questions_preview(request: GeneratePreviewRequest):
                     facts_model_name=request.facts_model_name
                 )
                 if facts_error:
-                    print(f"Avertissement ({request.chunk_id}): {facts_error}")
+                    logger.error(f'Avertissement ({request.chunk_id}): {facts_error}')
                 facts = extracted
             questions.append(PreviewQuestion(
                 question=qa.question,
@@ -508,7 +509,7 @@ async def generate_questions_preview(request: GeneratePreviewRequest):
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Erreur lors de la génération preview: {str(e)}")
+        logger.error(f'Erreur lors de la génération preview: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la génération des questions: {str(e)}"
@@ -603,7 +604,7 @@ async def save_question_draft(request: SaveDraftRequest):
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Erreur lors de la sauvegarde de la question validée: {str(e)}")
+        logger.error(f'Erreur lors de la sauvegarde de la question validée: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la sauvegarde de la question: {str(e)}"
@@ -616,6 +617,8 @@ async def save_question_draft(request: SaveDraftRequest):
 
 from pydantic import BaseModel, Field
 from typing import List, Optional
+
+logger = logging.getLogger(__name__)
 
 
 class GenerateAnswersRequest(BaseModel):
@@ -1108,7 +1111,7 @@ async def generate_answer_facts(answer_id: int, model_name: str = "mistral-small
                     detail=f"Réponse {answer_id} introuvable"
                 )
             provider, model = tuple(model_name.split("/"))
-            print(provider, model)
+            logger.info("%s %s", provider, model)
             agent = get_answer_facts_agent(provider=provider, model=model)
             output = agent.run(FactExtractionInput(paragraph=row[0]))
             facts = [
@@ -1188,7 +1191,7 @@ async def get_compare_chunks(document_id: int,
         async with await get_db_connection() as conn:
             chunks = await database.get_all_text_chunks(conn, document_id, strategy_id)
     except Exception as e:
-        print(f"Erreur dans get_compare_chunks: {e}")
+        logger.error(f'Erreur dans get_compare_chunks: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la récupération des chunks: {str(e)}",

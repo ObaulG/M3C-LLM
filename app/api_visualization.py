@@ -3,6 +3,7 @@ API routes for RAG visualization with t-SNE projection.
 Provides endpoints to retrieve embeddings and compute 2D projections.
 Also provides endpoints for query embedding comparison.
 """
+import logging
 import json
 import os
 import uuid
@@ -14,6 +15,8 @@ from pydantic import BaseModel, Field
 
 from database.database import get_db_connection, get_all_documents, get_chunks_for_document, get_chunk_embeddings_with_metadata_qdrant
 from rag_session import RAGSessionManager
+
+logger = logging.getLogger(__name__)
 
 try:
     from app.embedders.router import create_prompt_embedding
@@ -315,9 +318,9 @@ async def get_embeddings(
         chunks_data = await get_chunk_embeddings_with_metadata_qdrant(
             "LD-mistral-mistral-embed-1024", document_id, limit
         )
-        print("chunks retrieved")
+        logger.info("chunks retrieved")
 
-        print(f"{len(chunks_data)} embeddings retrieved")
+        logger.info(f'{len(chunks_data)} embeddings retrieved')
         
         chunks = []
         for row in chunks_data:
@@ -344,7 +347,7 @@ async def get_embeddings(
         )
         
     except Exception as e:
-        print(e)
+        logger.error("Erreur: %s", e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error retrieving embeddings: {str(e)}"
@@ -367,7 +370,7 @@ async def compute_tsne_projection(request: TSNERequest):
     try:
         from openTSNE import TSNE
         embeddings_array = np.array(request.embeddings, dtype=np.float32)
-        print("embeddings converted to np.array")
+        logger.info("embeddings converted to np.array")
         
         if embeddings_array.size == 0:
             raise HTTPException(
@@ -389,13 +392,13 @@ async def compute_tsne_projection(request: TSNERequest):
             random_state=request.random_state,
             verbose=False
         )
-        print("tsne created")
+        logger.info("tsne created")
         
         projected = tsne.fit(embeddings_array)
-        print("tsne projected")
+        logger.info("tsne projected")
         
         projected_embeddings = projected.tolist()
-        print("tsne projected embeddings")
+        logger.info("tsne projected embeddings")
         
         return TSNEResponse(
             projected_embeddings=projected_embeddings,
@@ -411,7 +414,7 @@ async def compute_tsne_projection(request: TSNERequest):
         )
         
     except ImportError as e:
-        print(e)
+        logger.error("Erreur: %s", e)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"openTSNE library not installed: {str(e)}. Please install with: pip install opentsne scikit-learn"
@@ -439,7 +442,7 @@ async def compute_umap_projection(request: UMAPRequest):
     try:
         from umap import UMAP
         embeddings_array = np.array(request.embeddings, dtype=np.float32)
-        print("embeddings converted to np.array")
+        logger.info("embeddings converted to np.array")
         
         if embeddings_array.size == 0:
             raise HTTPException(
@@ -461,10 +464,10 @@ async def compute_umap_projection(request: UMAPRequest):
             random_state=request.random_state,
             verbose=False
         )
-        print("UMAP reducer created")
+        logger.info("UMAP reducer created")
         
         projected = reducer.fit_transform(embeddings_array)
-        print("UMAP projection computed")
+        logger.info("UMAP projection computed")
         
         return UMAPResponse(
             projected_embeddings=projected.tolist(),
@@ -480,7 +483,7 @@ async def compute_umap_projection(request: UMAPRequest):
         )
         
     except ImportError as e:
-        print(e)
+        logger.error("Erreur: %s", e)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"UMAP library not installed: {str(e)}. Please install with: pip install umap-learn"
@@ -723,7 +726,7 @@ async def compare_multiple_queries(request: MultipleQueriesComparisonRequest):
     Returns:
         MultipleQueriesComparisonResponse with similarity matrix
     """
-    print("compare_multiple_queries")
+    logger.info("compare_multiple_queries")
     try:
         if not request.queries:
             raise HTTPException(

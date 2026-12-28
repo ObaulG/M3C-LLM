@@ -1,7 +1,10 @@
+import logging
 import csv
 import os
 from datetime import datetime
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 CSV_NAME = "question_answer_evals.csv"
 
@@ -55,5 +58,5 @@ def log_response_to_csv(evaluation_input,
         }
 
         writer.writerow(base_row)
-        print("réponse ajoutée dans", CSV_NAME)
+        logger.info("%s %s", "réponse ajoutée dans", CSV_NAME)
 

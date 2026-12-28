@@ -11,6 +11,7 @@ Ce router permet de :
 La persistance s'appuie sur la fonction existante
 save_knowledge_candidates_to_db du module agents.knowledge_element_extractor.
 """
+import logging
 import asyncio
 import time
 from typing import Optional, List
@@ -84,6 +85,8 @@ from .models import (
     SourceReferenceModel,
     QAItemRequestModel,
 )
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(prefix="/api/admin/knowledge-items", tags=["Admin", "Knowledge Items"], dependencies=[Depends(require_admin_role)])
@@ -255,7 +258,7 @@ async def generate_knowledge_items(request: KnowledgeGenerationRequest):
             model=request.model,
         )
     except Exception as e:
-        print(f"Erreur lors de l'extraction de knowledge_items: {e}")
+        logger.error(f"Erreur lors de l'extraction de knowledge_items: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de l'extraction: {str(e)}",
@@ -413,7 +416,7 @@ async def generate_knowledge_items_from_questions_endpoint(request: KnowledgeGen
             async with await get_db_connection() as conn:
                 chunk = await get_chunk_by_id(conn, request.chunk_id)
         except Exception as e:
-            print(e)
+            logger.error("Erreur: %s", e)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Erreur lors de la récupération du chunk: {str(e)}",
@@ -446,7 +449,7 @@ async def generate_knowledge_items_from_questions_endpoint(request: KnowledgeGen
             model=request.model,
         )
     except Exception as e:
-        print(f"Erreur lors de l'extraction de knowledge_items depuis les questions: {e}")
+        logger.error(f"Erreur lors de l'extraction de knowledge_items depuis les questions: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de l'extraction: {str(e)}",
@@ -514,7 +517,7 @@ async def save_knowledge_items(request: KnowledgeSaveRequest):
                     themes_count=themes_count,
                     source_saved=source_saved,
                 ))
-            print("a")
+            logger.info("a")
         message = f"{len(saved_ids)} knowledge_items sauvegardés"
         if request.chunk_id is not None:
             message += f" pour le chunk '{request.chunk_id}'"
@@ -529,14 +532,14 @@ async def save_knowledge_items(request: KnowledgeSaveRequest):
             message=message,
         )
     except HTTPException as e:
-        print(f"Erreur lors de la sauvegarde des knowledge_items: {e}")
+        logger.error(f'Erreur lors de la sauvegarde des knowledge_items: {e}')
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la sauvegarde: {str(e)}",
         )
     except Exception as e:
-        print(f"Erreur lors de la sauvegarde des knowledge_items: {e}")
+        logger.error(f'Erreur lors de la sauvegarde des knowledge_items: {e}')
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -570,7 +573,7 @@ async def list_knowledge_items_by_question(
                 "count": len(items),
             })
     except Exception as e:
-        print(f"Erreur lors de la liste des knowledge_items de la question: {e}")
+        logger.error(f'Erreur lors de la liste des knowledge_items de la question: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la récupération: {str(e)}",
@@ -597,7 +600,7 @@ async def list_knowledge_items(
                 "chunk_id_filter": chunk_id,
             })
     except Exception as e:
-        print(f"Erreur lors de la liste des knowledge_items: {e}")
+        logger.error(f'Erreur lors de la liste des knowledge_items: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la récupération: {str(e)}",

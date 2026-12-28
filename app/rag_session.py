@@ -5,6 +5,7 @@ Module pour la gestion de l'historique des sessions RAG monodocument.
 Ce module fournit des structures de données et un gestionnaire pour suivre
 les interactions RAG (questions, réponses, sources, métriques) par session utilisateur.
 """
+import logging
 
 import json
 import os
@@ -15,6 +16,8 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 from rag_pipeline import RAGSource
+
+logger = logging.getLogger(__name__)
 
 
 
@@ -112,7 +115,7 @@ class RAGSessionManager:
             backup_dir: Chemin vers le dossier de sauvegarde des sessions.
                        Par défaut : 'rag_sessions'
         """
-        print("Initialisation du RAGSessionManager")
+        logger.info("Initialisation du RAGSessionManager")
         self.sessions: Dict[str, RAGSession] = {}
         self.backup_dir = backup_dir
 
@@ -143,7 +146,7 @@ class RAGSessionManager:
             str: L'identifiant de la session créée
         """
         session_id = str(uuid.uuid4())
-        print("new session id: ", session_id)
+        logger.info("%s %s", "new session id: ", session_id)
         now = datetime.now()
         
         self.sessions[session_id] = RAGSession(
@@ -268,7 +271,7 @@ class RAGSessionManager:
         if not session:
             return False
 
-        print(session)
+        logger.info("%s", session)
         with open(self.DEFAULT_CSV_DIR+"/"+session_id+".csv",
                   'w', newline='', encoding='utf-8') as csvfile:
             fieldnames = [
@@ -332,14 +335,14 @@ class RAGSessionManager:
                     # for each interaction in "interactions", for each source in "sources", in "metadata, in "document_data",
                     # convert "created_at" and "updated_at"
                     for source in interaction['sources']:
-                        print(source["metadata"])
+                        logger.info("%s", source["metadata"])
                         source["metadata"]["document_data"]["created_at"] = source["metadata"]["document_data"]["created_at"].isoformat()
                         source["metadata"]["document_data"]["updated_at"] = source["metadata"]["document_data"]["updated_at"].isoformat()
-            print("Sauvegarde dans fichier")
+            logger.info("Sauvegarde dans fichier")
             with open(filepath, 'w', encoding='utf-8') as f:
                 json.dump(session_data, f, indent=2, ensure_ascii=False)
         except Exception as e:
-            print(f"Erreur lors de la sauvegarde de la session {session_id}: {e}")
+            logger.error(f'Erreur lors de la sauvegarde de la session {session_id}: {e}')
     
     def _save_all_sessions(self):
         """Sauvegarde toutes les sessions (pour compatibilité)."""
@@ -367,7 +370,7 @@ class RAGSessionManager:
                 session = RAGSession(**session_data)
                 self.sessions[session.session_id] = session
         except Exception as e:
-            print(f"Erreur lors du chargement du fichier {filepath}: {e}")
+            logger.error(f'Erreur lors du chargement du fichier {filepath}: {e}')
     
     def load_sessions(self):
         """

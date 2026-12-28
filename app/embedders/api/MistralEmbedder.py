@@ -1,3 +1,4 @@
+import logging
 # embedders/api/mistral.py
 from app.embedders.BaseEmbedder import BaseEmbedder
 from typing import List
@@ -5,6 +6,8 @@ import os
 import json
 import tempfile
 from mistralai import Mistral
+
+logger = logging.getLogger(__name__)
 
 
 class MistralEmbedder(BaseEmbedder):
@@ -50,7 +53,7 @@ class MistralEmbedder(BaseEmbedder):
                     inputs=texts,
                 )
             except Exception as e:
-                print(e)
+                logger.error("Erreur: %s", e)
                 raise Exception
             # Extraire les embeddings de la réponse
             return [item.embedding for item in response.data]

@@ -1,6 +1,7 @@
 """
 Services pour l'indexation Solr.
 """
+import logging
 import os
 import asyncio
 from typing import Optional, List, Dict, Any, Tuple
@@ -14,6 +15,8 @@ from database.database import (
     get_pdf_url_for_resource,
 )
 from .models import SolrIndexRequest, SolrIndexResponse, SolrIndexStatusResponse
+
+logger = logging.getLogger(__name__)
 
 # Configuration Solr
 SOLR_URL = os.getenv("SOLR_URL", "http://localhost:8983/solr")
@@ -356,7 +359,7 @@ async def process_solr_indexing_job_job(job_id: str):
     
     job = get_job(job_id)
     if not job:
-        print(f"Job {job_id} non trouvé")
+        logger.info(f'Job {job_id} non trouvé')
         return
     
     parameters = job.get("parameters", {})

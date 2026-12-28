@@ -16,7 +16,7 @@ Routes :
 - POST /api/role-requests/{id}/approve         (approuver, global_admin)
 - POST /api/role-requests/{id}/reject          (refuser, global_admin)
 """
-from datetime import datetime
+import logging
 from typing import List, Optional
 
 import aiomysql
@@ -27,6 +27,8 @@ from pydantic import BaseModel, Field
 import auth
 from database.database import get_db_connection
 from dependencies import require_global_admin
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/role-requests", tags=["Role Requests"])
 
@@ -270,11 +272,7 @@ async def approve_role_request(
             await conn.commit()
             row = await _get_pending_request(cur, request_id)
 
-    print(
-        f"[{datetime.now().isoformat()}] Demande de rôle #{request_id} approuvée : "
-        f"utilisateur #{row['user_id']} → '{row['requested_role']}' "
-        f"(par global_admin #{admin['user_id']})."
-    )
+    logger.info(f"Demande de rôle #{request_id} approuvée : utilisateur #{row['user_id']} → '{row['requested_role']}' (par global_admin #{admin['user_id']}).")
     return _row_to_response(row)
 
 

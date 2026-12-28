@@ -6,6 +6,7 @@ Regroupe :
 - /api/admin/* (statistiques et documents pour l'interface d'administration).
 Ces routes étaient auparavant définies dans api_server.py.
 """
+import logging
 import time
 from datetime import datetime
 from typing import Dict, List, Optional
@@ -18,6 +19,8 @@ import database
 from database.database import get_db_connection, get_questions_by_document_id, get_facts_by_answer_ids
 from question_answer.generation_services import generate_questions_single_answer_for_chunk
 from question_quality_logger import log_quality_evaluation_to_csv
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Questions", "Admin"])
 
@@ -71,7 +74,7 @@ async def generate_qa_single(request: QASingleRequest):
         provider_model = model_name.split("/") if "/" in model_name else ["mistral", model_name]
         provider = provider_model[0] if len(provider_model) > 0 else "mistral"
         model = provider_model[1] if len(provider_model) > 1 else model_name
-        print("generate_qa_single - model", model_name)
+        logger.info("%s %s", "generate_qa_single - model", model_name)
         qa_list, error = await generate_questions_single_answer_for_chunk(
             chunk_content=document_text,
             chunk_id="",
@@ -95,7 +98,7 @@ async def generate_qa_single(request: QASingleRequest):
         )
         
     except Exception as e:
-        print(f"Erreur lors de la génération de questions: {str(e)}")
+        logger.error(f'Erreur lors de la génération de questions: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la génération de questions: {str(e)}"
@@ -190,7 +193,7 @@ async def set_reference_answer(question_id: int, request: SetReferenceAnswerRequ
             message="Réponse déclarée comme réponse de référence"
         )
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR lors de la déclaration de la réponse de référence: {str(e)}")
+        logger.error(f'ERREUR lors de la déclaration de la réponse de référence: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la déclaration de la réponse de référence: {str(e)}"
@@ -277,7 +280,7 @@ async def get_questions_for_document(
             timestamp=datetime.now().isoformat()
         )
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR lors de la récupération des questions: {str(e)}")
+        logger.error(f'ERREUR lors de la récupération des questions: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la récupération des questions: {str(e)}"
@@ -333,7 +336,7 @@ async def update_question_and_answers(
                 question=None
             )
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR lors de la mise à jour de la question: {str(e)}")
+        logger.error(f'ERREUR lors de la mise à jour de la question: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la mise à jour de la question: {str(e)}"
@@ -441,7 +444,7 @@ async def get_quality_evaluation_data(question_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR lors de la récupération des données d'évaluation de qualité: {str(e)}")
+        logger.error(f"ERREUR lors de la récupération des données d'évaluation de qualité: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la récupération des données d'évaluation de qualité: {str(e)}"
@@ -508,7 +511,7 @@ async def save_quality_evaluation(request: QualityEvaluationRequest):
             csv_path=csv_path
         )
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR lors de la sauvegarde de l'évaluation de qualité: {str(e)}")
+        logger.error(f"ERREUR lors de la sauvegarde de l'évaluation de qualité: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la sauvegarde de l'évaluation de qualité: {str(e)}"
@@ -537,7 +540,7 @@ async def get_admin_documents():
             "timestamp": datetime.now().isoformat()
         }
     except Exception as e:
-        print(f"Erreur dans get_admin_documents: {e}")
+        logger.error(f'Erreur dans get_admin_documents: {e}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la récupération des documents: {str(e)}"

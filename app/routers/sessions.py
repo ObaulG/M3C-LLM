@@ -49,6 +49,8 @@ from database.database import (
 )
 import auth
 
+
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/sessions", tags=["Sessions"])
 
 # modèles et providers des agents évaluateurs ; l'ordre est important :
@@ -173,7 +175,7 @@ async def init_question_session(document_id: int,
                 )
         questions = await get_questions_by_ids(questions_ids, conn)
 
-        print(questions)
+        logger.info("%s", questions)
         # chaque chunk porte sa stratégie (strategy_id / strategy_name) : un même document
         # peut être découpé selon plusieurs stratégies, donc une question peut avoir
         # plusieurs chunks de stratégies différentes
@@ -337,11 +339,11 @@ async def submit_question_session_message(request: QuestionSessionMessage,
             message = "Message classé hors-catégorie..."
             pass
     total_time = time.time() - start_time
-    print("user response: ", user_response)
+    logger.info("%s %s", "user response: ", user_response)
     # mettre à jour la session
     question_session_manager.add_response(session_id, user_response)
-    print("session updated:")
-    print(question_session_manager.get_session(session_id))
+    logger.info("session updated:")
+    logger.info("%s", question_session_manager.get_session(session_id))
     # Log la réponse dans le CSV pour évaluation humaine
     log_response_to_csv(session_id, user_response)
     # Recenser l'observation d'évaluation dans le profil utilisateur (observations),
@@ -425,14 +427,14 @@ async def create_rag_session(document_id: str) -> dict:
     Créée un session_id de RAG retourné à l'utilisateur
     """
     session_id = rag_session_manager.create_session(document_id)
-    print("session created : ", session_id)
+    logger.info("%s %s", "session created : ", session_id)
     return {"session_id": session_id}
 @router.get("/rag/{rag_session_id}")
 async def get_rag_session(rag_session_id: str) -> RAGSession:
     """
     RécupÃ¨re l'état actuel d'une RAGSession.
     """
-    print("retrieving session: ", rag_session_id)
+    logger.info("%s %s", "retrieving session: ", rag_session_id)
     session = rag_session_manager.get_session(rag_session_id)
     if session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session RAG introuvable")
@@ -504,7 +506,7 @@ async def get_question_session(session_id: str):
             raise HTTPException(status_code=404, detail="Session non trouvée")
         return session
     except Exception as e:
-        print(f"Erreur lors de la récupération de la session: {str(e)}")
+        logger.error(f'Erreur lors de la récupération de la session: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur: {str(e)}"
@@ -515,7 +517,7 @@ async def get_question_session(session_id: str):
 async def export_rag_session(session_id: str):
     # writes the csv
     file_path = "rag_sessions_csv/{session_id}.csv".format(session_id=session_id)
-    print("creating file at", file_path)
+    logger.info("%s %s", "creating file at", file_path)
     success = rag_session_manager.export_session_to_csv(session_id)
     if not success:
         raise HTTPException(status_code=500, detail="Erreur lors de la création du fichier CSV. Veuillez réessayer plus tard.")

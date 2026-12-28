@@ -9,6 +9,7 @@ batch, suit leur progression puis récupère et parse les résultats.
 Les prompts système sont réutilisés depuis les YAML de agents/prompts afin de
 produire des sorties identiques au mode synchrone (agents atomic_agents).
 """
+import logging
 import asyncio
 import json
 import os
@@ -19,6 +20,8 @@ from typing import Any, Callable, Dict, List, Optional
 from agents import qa_single_agent
 from agents import fact_extractor
 from mistralai import Mistral
+
+logger = logging.getLogger(__name__)
 
 POLL_INTERVAL_SECONDS = 60
 
@@ -261,7 +264,7 @@ async def run_mistral_batch(
 
     batch = _create_mistral_batch(client, uploaded.id, model)
 
-    print(f"Batch Mistral créé: {batch.id} ({len(requests)} requêtes, modèle {model})")
+    logger.info(f'Batch Mistral créé: {batch.id} ({len(requests)} requêtes, modèle {model})')
 
     while True:
         batch = _retrieve_mistral_batch(client, batch.id)

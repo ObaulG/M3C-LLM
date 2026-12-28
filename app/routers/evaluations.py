@@ -5,6 +5,7 @@ réponses de référence (/api/reference-answers) et la sauvegarde des
 évaluations et feedbacks (/api/evaluations/save, /api/evaluation-feedback/save).
 Ces routes étaient auparavant définies dans api_server.py.
 """
+import logging
 from datetime import datetime
 from typing import Optional
 
@@ -14,6 +15,8 @@ from pydantic import BaseModel, Field
 from evaluation_logger import log_evaluation_to_csv, get_reference_answers, get_reference_answer
 from evaluation_feedback_logger import log_feedback_to_csv
 from agents.answer_evaluator_agent import get_evaluator_agent, EvaluateRequestInput
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Evaluation"])
 
@@ -32,17 +35,17 @@ async def evaluate_answer(request: EvaluateRequestInput):
         AgentEvaluationResult avec score (1-10) et feedback
     """
     try:
-        print(f"[{datetime.now().isoformat()}] Évaluation de réponse demandée avec modèle: {request.model}")
+        logger.info(f'Évaluation de réponse demandée avec modèle: {request.model}')
         
         # Utiliser le modèle spécifié ou le modèle par défaut
         provider, model = tuple(request.model.split("/")) if request.model else ("mistral", "mistral-small-2603")
         # Créer un agent avec le modèle spécifié
         evaluator = get_evaluator_agent(model, provider=provider, async_mode=True)
         evaluation = await evaluator.run_async(request)
-        print(f"[{datetime.now().isoformat()}] Évaluation terminée: score={evaluation.score}")
+        logger.info(f'Évaluation terminée: score={evaluation.score}')
         return evaluation
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR lors de l'évaluation: {str(e)}")
+        logger.error(f"ERREUR lors de l'évaluation: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de l'évaluation: {str(e)}"
@@ -61,7 +64,7 @@ async def get_all_reference_answers():
         reference_data = get_reference_answers()
         return {"reference_answers": reference_data, "count": len(reference_data)}
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR lors du chargement des réponses de référence: {str(e)}")
+        logger.error(f'ERREUR lors du chargement des réponses de référence: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors du chargement des réponses de référence: {str(e)}"
@@ -90,7 +93,7 @@ async def get_reference_answer_by_id(question_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR: {str(e)}")
+        logger.error(f'ERREUR: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur: {str(e)}"
@@ -137,14 +140,14 @@ async def save_evaluation(request: EvaluationSaveRequest):
     try:
         evaluation_data = request.model_dump()
         filepath = log_evaluation_to_csv(evaluation_data)
-        print(f"[{datetime.now().isoformat()}] Évaluation sauvegardée dans {filepath}")
+        logger.info(f'Évaluation sauvegardée dans {filepath}')
         return {
             "message": "Évaluation sauvegardée avec succès",
             "filepath": filepath,
             "evaluation_id": f"{request.question_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         }
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR lors de la sauvegarde: {str(e)}")
+        logger.error(f'ERREUR lors de la sauvegarde: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la sauvegarde: {str(e)}"
@@ -162,18 +165,18 @@ async def save_evaluation_feedback(request: EvaluationFeedbackRequest):
     Returns:
         Message de confirmation avec le chemin du fichier
     """
-    print(request)
+    logger.info("%s", request)
     try:
         feedback_data = request.model_dump()
         filepath = log_feedback_to_csv(feedback_data)
-        print(f"[{datetime.now().isoformat()}] Feedback sur évaluation IA sauvegardé dans {filepath}")
+        logger.info(f'Feedback sur évaluation IA sauvegardé dans {filepath}')
         return {
             "message": "Feedback sur évaluation IA sauvegardé avec succès",
             "filepath": filepath,
             "feedback_id": f"{request.question_id}_fb_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         }
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR lors de la sauvegarde du feedback: {str(e)}")
+        logger.error(f'ERREUR lors de la sauvegarde du feedback: {str(e)}')
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erreur lors de la sauvegarde du feedback: {str(e)}"

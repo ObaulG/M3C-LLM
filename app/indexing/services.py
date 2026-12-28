@@ -1,6 +1,7 @@
 """
 Services pour l'indexation des PDFs depuis M3C.
 """
+import logging
 
 import asyncio
 import itertools
@@ -45,6 +46,8 @@ from app.jobs.manager import (
     get_latest_job as _get_latest_job,
     update_job as _update_job,
 )
+
+logger = logging.getLogger(__name__)
 
 # Taille des lots pour l'upsert Qdrant (l'API batch traite tous les textes en un seul job)
 METADATA_BATCH_SIZE = 32
@@ -146,17 +149,17 @@ async def process_pdf_from_m3c(resource_id: int, chunk_size: int, overlap: int) 
     Télécharge un PDF depuis M3C, le découpe et retourne les chunks ainsi que le texte complet.
     Returns: (chunks, full_text, error)
     """
-    print("process_pdf_from_m3c")
+    logger.info("process_pdf_from_m3c")
     pdf_url = await get_pdf_url_for_resource(resource_id)
     if not pdf_url:
         return [], "", f"Aucun PDF trouvé pour resource_id {resource_id}"
-    print("pdf_url", pdf_url)
+    logger.info("%s %s", "pdf_url", pdf_url)
 
     try:
         pdf_content = await download_pdf(pdf_url)
     except Exception as e:
         return [], "", f"Erreur téléchargement PDF depuis {pdf_url}: {str(e)}"
-    print("pdf downloaded")
+    logger.info("pdf downloaded")
 
     temp_dir = Path("temp_pdfs")
     temp_dir.mkdir(exist_ok=True)
@@ -165,14 +168,14 @@ async def process_pdf_from_m3c(resource_id: int, chunk_size: int, overlap: int) 
     try:
         with open(temp_path, 'wb') as f:
             f.write(pdf_content)
-        print("document écrit")
+        logger.info("document écrit")
         from langchain_community.document_loaders import PyPDFLoader
         loader = PyPDFLoader(str(temp_path))
         documents = loader.load()
         
         if not documents:
             return [], "", f"Aucun document chargé depuis {pdf_url}"
-        print(f"{len(documents)} documents loaded: ", )
+        logger.info(f'{len(documents)} documents loaded: ')
         
         text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size,
@@ -183,7 +186,7 @@ async def process_pdf_from_m3c(resource_id: int, chunk_size: int, overlap: int) 
         )
 
         chunks = text_splitter.split_documents(documents)
-        print(f"Document découpé en {len(chunks)} chunks")
+        logger.info(f'Document découpé en {len(chunks)} chunks')
 
         result_chunks = []
         for i, chunk in enumerate(chunks):
@@ -204,7 +207,7 @@ async def process_pdf_from_m3c(resource_id: int, chunk_size: int, overlap: int) 
         return result_chunks, None, None
 
     except Exception as e:
-        print(e)
+        logger.error("Erreur: %s", e)
         return [], "", f"Erreur traitement PDF: {str(e)}"
     finally:
         if temp_path.exists():
@@ -237,7 +240,7 @@ async def process_extracted_text_from_resource(resource_id: int, chunk_size: int
             keep_separator=False,
         )
         chunks = text_splitter.split_documents([Document(page_content=full_text)])
-        print(f"extracted_text decoupé en {len(chunks)} chunks")
+        logger.info(f'extracted_text decoupé en {len(chunks)} chunks')
 
         result_chunks = []
         for i, chunk in enumerate(chunks):
@@ -257,7 +260,7 @@ async def process_extracted_text_from_resource(resource_id: int, chunk_size: int
         return result_chunks, full_text, None
 
     except Exception as e:
-        print(e)
+        logger.error("Erreur: %s", e)
         return [], "", f"Erreur traitement extracted_text: {str(e)}"
 
 
@@ -421,10 +424,7 @@ def _truncate_text(text: str, max_chars: int, context: str) -> str:
     """Tronque un texte à max_chars caractères avec avertissement si dépassement."""
     if len(text) <= max_chars:
         return text
-    print(
-        f"Avertissement: métadonnée tronquée ({context}): "
-        f"{len(text)} -> {max_chars} caractères"
-    )
+    logger.warning(f'Avertissement: métadonnée tronquée ({context}): {len(text)} -> {max_chars} caractères')
     return text[:max_chars - 1] + "…"
 
 
@@ -573,13 +573,10 @@ async def _await_batch_job(job_id: str, progress: dict, embedder, batch_job_id: 
         None
     )
     if batch_entry is not None:
-        print(
-            f"Suivi du job batch {batch_job_id} "
-            f"(statut persisté : {batch_entry.get('status')})"
-        )
+        logger.info(f"Suivi du job batch {batch_job_id} (statut persisté : {batch_entry.get('status')})")
     while True:
         status_info = await asyncio.to_thread(embedder.get_batch_job_status, batch_job_id)
-        print(f"Job batch {batch_job_id} : statut {status_info['status']}")
+        logger.info(f"Job batch {batch_job_id} : statut {status_info['status']}")
         if batch_entry is not None:
             batch_entry["status"] = status_info["status"]
         update_indexing_job(job_id, "running", progress=progress)
@@ -621,7 +618,7 @@ async def _harvest_batch_results(
     processed = 0
     skipped_completed = 0
     result_iter: Iterator = embedder.iter_batch_results(batch_job_id)
-    print(f"Récupération des résultats du job batch {batch_job_id}")
+    logger.info(f'Récupération des résultats du job batch {batch_job_id}')
 
     async with await get_db_connection() as conn:
         while True:
@@ -682,7 +679,7 @@ async def _harvest_batch_results(
                         "processed_at": datetime.now().isoformat()
                     }
                 processed += len(resource_ids)
-                print(f"Lot sauvegardé ({len(resource_ids)} embeddings)")
+                logger.info(f'Lot sauvegardé ({len(resource_ids)} embeddings)')
             except Exception as e:
                 errors.append(f"Lot Qdrant {resource_ids[0]}-{resource_ids[-1]}: {str(e)}")
                 for resource_id in resource_ids:
@@ -694,12 +691,10 @@ async def _harvest_batch_results(
 
             update_indexing_job(job_id, "running", progress=progress)
 
-    print(
-        f"Résultats du job batch {batch_job_id} récupérés : "
+    logger.error("%s", f"Résultats du job batch {batch_job_id} récupérés : "
         f"{processed} embeddings sauvegardés dans Qdrant"
         + (f", {skipped_completed} items déjà complétés ignorés" if skipped_completed else "")
-        + (f", {len(errors)} items en erreur" if errors else "")
-    )
+        + (f", {len(errors)} items en erreur" if errors else ""))
 
     return {"processed": processed, "errors": errors}
 
@@ -789,21 +784,16 @@ async def process_metadata_indexing_job(job_id: str, embedder_name: str, resourc
 
     ids_to_build = [] if pending_batch_job is not None else selected_resource_ids
     if pending_batch_job is not None:
-        print(
-            f"Job d'indexation repris : job batch {pending_batch_job['batch_job_id']} "
-            f"(statut {pending_batch_job.get('status')}, "
-            f"{pending_batch_job.get('items_count', '?')} items soumis) - "
-            "aucune nouvelle soumission"
-        )
+        logger.info(f"Job d'indexation repris : job batch {pending_batch_job['batch_job_id']} (statut {pending_batch_job.get('status')}, {pending_batch_job.get('items_count', '?')} items soumis) - aucune nouvelle soumission")
     for i, resource_id in enumerate(ids_to_build):
         resource_id_str = str(resource_id)
-        print(f"Métadonnées {i + 1}/{total_resources} - resource_id {resource_id_str}")
+        logger.info(f'Métadonnées {i + 1}/{total_resources} - resource_id {resource_id_str}')
 
         # Vérifier si déjà complété
         doc_progress = progress.get(resource_id_str, {})
         if doc_progress.get("status") == "completed":
             processed_count += 1
-            print("already completed")
+            logger.info("already completed")
             continue
 
         # Mettre à jour status en processing sur ce document
@@ -840,7 +830,7 @@ async def process_metadata_indexing_job(job_id: str, embedder_name: str, resourc
                 "error": str(e),
                 "processed_at": datetime.now().isoformat()
             }
-            print(f"Erreur pour {resource_id_str}: {str(e)}")
+            logger.error(f'Erreur pour {resource_id_str}: {str(e)}')
 
         if (i + 1) % METADATA_BATCH_SIZE == 0:
             update_indexing_job(
@@ -865,7 +855,7 @@ async def process_metadata_indexing_job(job_id: str, embedder_name: str, resourc
                         "error": f"Soumission du job batch: {str(e)}",
                         "processed_at": datetime.now().isoformat()
                     }
-                print(f"Erreur à la soumission du job batch: {str(e)}")
+                logger.error(f'Erreur à la soumission du job batch: {str(e)}')
             else:
                 pending_batch_job = {
                     "batch_job_id": batch_job_id,
@@ -882,10 +872,10 @@ async def process_metadata_indexing_job(job_id: str, embedder_name: str, resourc
                     cost["model"] = embedder.model_id
                     cost["batch_api"] = True
                     progress["cost"] = cost
-                    print(f"Coût estimé des embeddings: {cost['total_eur']} EUR ({total_input_tokens} tokens)")
+                    logger.info(f"Coût estimé des embeddings: {cost['total_eur']} EUR ({total_input_tokens} tokens)")
 
                 update_indexing_job(job_id, "running", progress=progress, processed_items=processed_count)
-                print(f"Batch API : job {batch_job_id} soumis pour {len(all_docs)} documents")
+                logger.info(f'Batch API : job {batch_job_id} soumis pour {len(all_docs)} documents')
 
         if pending_batch_job is not None:
             batch_job_id = pending_batch_job["batch_job_id"]
@@ -894,7 +884,7 @@ async def process_metadata_indexing_job(job_id: str, embedder_name: str, resourc
             except Exception as e:
                 status_info = None
                 errors.append(f"Suivi du job batch {batch_job_id}: {str(e)}")
-                print(f"Erreur pendant le suivi du job batch {batch_job_id}: {str(e)}")
+                logger.error(f'Erreur pendant le suivi du job batch {batch_job_id}: {str(e)}')
 
             if status_info is None:
                 # Statut inconnu : l'entrée conserve son dernier statut connu,
@@ -916,7 +906,7 @@ async def process_metadata_indexing_job(job_id: str, embedder_name: str, resourc
                         )
                     except Exception as e:
                         errors.append(f"Récolte du job batch {batch_job_id}: {str(e)}")
-                        print(f"Erreur pendant la récolte du job batch {batch_job_id}: {str(e)}")
+                        logger.error(f'Erreur pendant la récolte du job batch {batch_job_id}: {str(e)}')
                     else:
                         errors.extend(harvested["errors"])
                         processed_count += harvested["processed"]
@@ -933,7 +923,7 @@ async def process_metadata_indexing_job(job_id: str, embedder_name: str, resourc
                 cost["model"] = embedder.model_id
                 cost["batch_api"] = False
                 progress["cost"] = cost
-                print(f"Coût des embeddings: {cost['total_eur']} EUR ({total_input_tokens} tokens)")
+                logger.info(f"Coût des embeddings: {cost['total_eur']} EUR ({total_input_tokens} tokens)")
 
             for batch_start in range(0, len(all_docs), METADATA_BATCH_SIZE):
                 batch_docs = all_docs[batch_start:batch_start + METADATA_BATCH_SIZE]
@@ -959,7 +949,7 @@ async def process_metadata_indexing_job(job_id: str, embedder_name: str, resourc
                         contents=[doc["content"] for doc in batch_docs],
                         collection_name=collection_name,
                     )
-                    print(f"Lot sauvegardé ({len(batch_docs)} embeddings) - operation_id: {result.operation_id}")
+                    logger.info(f'Lot sauvegardé ({len(batch_docs)} embeddings) - operation_id: {result.operation_id}')
 
                     for doc in batch_docs:
                         progress[doc["resource_id_str"]] = {
@@ -979,11 +969,11 @@ async def process_metadata_indexing_job(job_id: str, embedder_name: str, resourc
                             "error": str(e),
                             "processed_at": datetime.now().isoformat()
                         }
-                    print(f"Erreur pour le lot: {str(e)}")
+                    logger.error(f'Erreur pour le lot: {str(e)}')
 
         except Exception as e:
             errors.append(f"Génération des embeddings: {str(e)}")
-            print(f"Erreur pour les embeddings: {str(e)}")
+            logger.error(f'Erreur pour les embeddings: {str(e)}')
 
         update_indexing_job(
             job_id, "running",
@@ -1079,9 +1069,9 @@ async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: i
     # récupérer l'embedder
     try:
         embedder = get_embedder_instance(embedder_name)
-        print(embedder)
+        logger.info("%s", embedder)
     except ValueError as e:
-        print(f"embedder_name invalide - {e}")
+        logger.info(f'embedder_name invalide - {e}')
         errors.append(f"embedder_name invalide - {e}")
         return {"success": False, "message": "Job annulé", "job_id": job_id, "processed_items": job["processed_items"], errors: errors}
 
@@ -1115,13 +1105,13 @@ async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: i
         async with await get_db_connection() as conn:
             doc_id = await database.get_document_id_from_resource_id(conn, resource_id_str)
 
-        print(f"Document {i+1}/{len(resource_ids)} - resource_id {resource_id_str} - document_id {doc_id}")
+        logger.info(f'Document {i + 1}/{len(resource_ids)} - resource_id {resource_id_str} - document_id {doc_id}')
 
         # Vérifier si déjà complété
         doc_progress = progress.get(resource_id_str, {})
         if doc_progress.get("status") == "completed":
             processed_count += 1
-            print("already completed")
+            logger.info("already completed")
             continue
 
         # Mettre à jour status en processing sur ce document
@@ -1134,7 +1124,7 @@ async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: i
         # vérifier la présence des chunks dans mysql
         async with await get_db_connection() as conn:
             existing_chunks = await get_chunks_for_document(doc_id, conn, chunking_strategy_id)
-            print(f"{len(existing_chunks)} chunks trouvés")
+            logger.info(f'{len(existing_chunks)} chunks trouvés')
 
         # Si les chunks n'existent pas, les créer
         if not existing_chunks:
@@ -1144,7 +1134,7 @@ async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: i
                 else:
                     chunks_data, full_text, error = await process_pdf_from_m3c(resource_id, chunk_size, overlap)
             except OSError as e:
-                print(f"La connexion à la DB MySQL a échoué - {e}")
+                logger.error(f'La connexion à la DB MySQL a échoué - {e}')
                 errors.append(f"La connexion à la DB MySQL a échoué - {e}")
                 progress[resource_id_str] = {
                     "status": "failed",
@@ -1171,7 +1161,7 @@ async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: i
                 errors.append(f"Resource {resource_id}: Aucun chunk généré")
                 continue
 
-            print("PDF retrieved")
+            logger.info("PDF retrieved")
             
             # Insérer le document texte
             conn = await get_db_connection()
@@ -1215,7 +1205,7 @@ async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: i
                         chunk_info["character_count"]
                     ))
                 await insert_chunks(conn, chunks_data_for_db)
-                print("chunks inserted in mySQL")
+                logger.info("chunks inserted in mySQL")
             except Exception as e:
                 errors.append(f"Resource {resource_id}: {e}")
                 progress[resource_id_str] = {
@@ -1225,9 +1215,9 @@ async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: i
                 }
                 continue
         else:
-            print(f"Chunking déjà terminé pour {resource_id_str} avec stratégie {chunking_strategy_id}")
+            logger.info(f'Chunking déjà terminé pour {resource_id_str} avec stratégie {chunking_strategy_id}')
 
-        print("Création des points dans Qdrant")
+        logger.info("Création des points dans Qdrant")
         # Dans TOUS les cas, récupérer les chunks depuis la BDD
         try:
             if not existing_chunks:
@@ -1258,7 +1248,7 @@ async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: i
                     "metadata": chunk.get("metadata", {})
                 })
             
-            print(f"Récupéré {len(chunks)} chunks pour {resource_id_str}")
+            logger.info(f'Récupéré {len(chunks)} chunks pour {resource_id_str}')
             
         except Exception as e:
             errors.append(f"Resource {resource_id}: Erreur récupération chunks - {str(e)}")
@@ -1288,7 +1278,7 @@ async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: i
         id_missing_embeddings = []
         for i, chunk_info in enumerate(chunks):
             chunk_id = chunk_ids[i]
-            print("chunk", i)
+            logger.info("%s %s", "chunk", i)
             try:
                 # Générer l'embedding
                 embedding = embedder.embed(chunk_info["content"])
@@ -1308,7 +1298,7 @@ async def _process_content_indexing_job(job_id: str, chunk_size: int, overlap: i
                     collection_name=collection_name,
                     strategy_id=chunking_strategy_id
                 )
-                print(f"chunk {i} - operation_id: {result.operation_id}")
+                logger.info(f'chunk {i} - operation_id: {result.operation_id}')
                 
             except Exception as e:
                 errors.append(f"Resource {resource_id} chunk {i}: Erreur - {str(e)}")
@@ -1411,7 +1401,7 @@ async def get_indexed_documents_overview() -> dict:
     try:
         collections = qdrant_client.get_collections().collections
     except Exception as e:
-        print(f"Erreur récupération collections Qdrant: {e}")
+        logger.error(f'Erreur récupération collections Qdrant: {e}')
         collections = []
 
     for collection in collections:
@@ -1427,7 +1417,7 @@ async def get_indexed_documents_overview() -> dict:
                     with_vectors=False,
                 )
             except Exception as e:
-                print(f"Erreur scroll collection {name}: {e}")
+                logger.error(f'Erreur scroll collection {name}: {e}')
                 break
 
             for p in points:

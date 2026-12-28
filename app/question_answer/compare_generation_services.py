@@ -9,6 +9,7 @@ Les résultats ne sont JAMAIS écrits en base de données : ils sont conservés
 uniquement en mémoire (dict `_compare_results`), et le job ne persiste que
 des informations de progression (statut, chunks traités, erreurs).
 """
+import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -22,6 +23,8 @@ from app.jobs.manager import (
 from question_answer.generation_services import generate_questions_single_answer_for_chunk
 from agents.fact_extractor import get_answer_facts_agent, FactExtractionInput
 from agents.knowledge_element_extractor import extract_knowledge_elements
+
+logger = logging.getLogger(__name__)
 
 COMPARE_JOB_TYPE = "qa-compare-generation"
 
@@ -138,7 +141,7 @@ async def process_compare_generation_job(job_id: str):
     """
     job = _get_job(job_id)
     if not job:
-        print(f"Job de comparaison {job_id} introuvable")
+        logger.warning(f'Job de comparaison {job_id} introuvable')
         return
 
     parameters = job.get("parameters", {})
@@ -290,4 +293,4 @@ async def process_compare_generation_job(job_id: str):
 
     final_status = "completed" if not errors else "completed_with_errors"
     _update_job(job_id, status=final_status, processed_documents=processed, errors=errors)
-    print(f"Job de comparaison {job_id} terminé: {final_status} ({processed}/{len(chunk_ids)} chunks)")
+    logger.info(f'Job de comparaison {job_id} terminé: {final_status} ({processed}/{len(chunk_ids)} chunks)')

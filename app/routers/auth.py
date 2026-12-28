@@ -4,7 +4,7 @@ Regroupe les routes /api/auth/* (inscription, connexion, utilisateur
 courant, dconnexion). Ces routes taient auparavant dfinies dans
 api_server.py.
 """
-from datetime import datetime
+import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Cookie, HTTPException, Response, status
@@ -13,6 +13,8 @@ from pydantic import BaseModel, Field
 
 import auth
 from database.database import get_db_connection
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
@@ -117,7 +119,7 @@ async def register(request: AuthRegisterRequest):
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR inscription: {e}")
+        logger.error(f'ERREUR inscription: {e}')
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Erreur lors de la cration du compte.")
 
 
@@ -132,7 +134,7 @@ async def login(request: AuthLoginRequest):
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e))
     except Exception as e:
-        print(f"[{datetime.now().isoformat()}] ERREUR connexion: {e}")
+        logger.error(f'ERREUR connexion: {e}')
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Erreur lors de la connexion.")
 
 
