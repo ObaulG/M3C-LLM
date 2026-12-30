@@ -24,6 +24,8 @@ import os
 from pathlib import Path
 import yaml
 
+logger = logging.getLogger(__name__)
+
 from .BaseEmbedder import BaseEmbedder
 from .api.MistralEmbedder import MistralEmbedder
 from .local.DockerEmbedder import DockerEmbedder
@@ -95,7 +97,6 @@ from .factory import (
     get_embedder_configs,
 )
 
-logger = logging.getLogger(__name__)
 
 __all__ = [
     # Registre
