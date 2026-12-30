@@ -63,8 +63,8 @@ if system_prompt_generator is None:
     system_prompt_generator = _FALLBACK_PROMPT
 
 
-def get_fact_analyser_agent(model: str = "mistral-medium"):
-    client = get_mistral_client()
+def get_fact_analyser_agent(model: str = "mistral-medium", async_mode: bool = False):
+    client = get_mistral_client(async_mode=async_mode)
     agent = AtomicAgent[FactExtractionInput, FactExtractionOutput](
         config=AgentConfig(
             client=client,
