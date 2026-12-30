@@ -249,12 +249,22 @@ def get_knowledge_extractor_agent(model: str = "mistral-medium"):
     Crée et retourne un agent d'extraction de connaissances structurées.
     
     Args:
-        model: Nom du modèle LLM à utiliser (par défaut: mistral-medium)
+        model: Nom du modèle LLM à utiliser (par défaut: mistral-medium),
+               éventuellement préfixé par le fournisseur
+               ("google/gemini-2.5-flash", "ollama/qwen3:4b", ...).
     
     Returns:
         AtomicAgent configuré pour l'extraction de connaissances
     """
-    client = get_mistral_client()
+    import instructor
+
+    from .instructor_factory import create_client
+    from .knowledge_item_agent import _resolve_provider_model
+
+    provider, model_name = _resolve_provider_model(model)
+    instructor_mode = instructor.Mode.TOOLS
+    model_api_parameters = {"temperature": 0.2} if provider not in ["gemini", "google"] else {}
+    client = create_client(provider, model_name, async_mode=True, instructor_mode=instructor_mode)
     
     # Tenta de charger le prompt depuis YAML
     system_prompt_generator = get_prompt("fact_extractor", "knowledge_extractor")
@@ -264,10 +274,12 @@ def get_knowledge_extractor_agent(model: str = "mistral-medium"):
     agent = AtomicAgent[KnowledgeExtractionInput, KnowledgeExtractionOutput](
         config=AgentConfig(
             client=client,
-            model=model,
+            model=model_name,
+            mode=instructor_mode,
             history=ChatHistory(),
             system_prompt_generator=system_prompt_generator,
-            output_format="json_object"
+            model_api_parameters=model_api_parameters or None,
+            assistant_role="model" if provider in ["gemini", "google"] else "assistant",
         )
     )
     return agent
@@ -465,7 +477,7 @@ async def extract_knowledge_fallback(text: str,
         return []
     
     # Utiliser le fact extractor existant
-    agent = get_fact_analyser_agent()
+    agent = get_fact_analyser_agent(async_mode=True)
     
     from atomic_agents import BaseIOSchema
     
